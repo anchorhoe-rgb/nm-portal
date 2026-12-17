@@ -1,0 +1,17 @@
+# real student files and template test outputs: never commit
+private/
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# local database and collected static files
+db.sqlite3
+staticfiles/
