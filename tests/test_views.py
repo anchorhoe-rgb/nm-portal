@@ -271,3 +271,233 @@ def test_unknown_kind_is_not_found(signed_in):
     response = signed_in.get(reverse("cases:child_add", args=[student.pk, "nonsense"]))
 
     assert response.status_code == 404
+
+# --- review fixes ---
+
+from django.db import connection  # noqa: E402
+from django.test.utils import CaptureQueriesContext  # noqa: E402
+
+from cases.forms import PersonForm  # noqa: E402
+from cases.models import Business, HistoryEntry  # noqa: E402
+
+
+def child_url(name, student, kind, obj):
+    return reverse(f"cases:{name}", args=[student.pk, kind, obj.pk])
+
+
+def test_person_holding_accounts_or_businesses_cannot_be_deleted(signed_in):
+    student = make_student("Case Student")
+    mother = Person.objects.create(student=student, role="mother", name_en="Mother")
+    BankAccount.objects.create(person=mother, bank="Test Bank", account_number="1")
+    BankAccount.objects.create(person=mother, bank="Test Bank", account_number="2")
+    Business.objects.create(person=mother, name="Test Trading")
+    url = child_url("child_delete", student, "person", mother)
+
+    shown = signed_in.get(url)
+    AuditLog.objects.all().delete()
+    posted = signed_in.post(url)
+
+    for response in (shown, posted):
+        assert response.status_code == 200
+        assert b"holds 2 bank account(s) and 1 business(es)" in response.content
+        assert b">Delete</button>" not in response.content
+    assert Person.objects.filter(pk=mother.pk).exists()
+    assert BankAccount.objects.count() == 2
+    assert Business.objects.count() == 1
+    assert AuditLog.objects.count() == 0
+
+
+def test_delete_page_for_a_person_holding_nothing_has_a_delete_button(signed_in):
+    student = make_student("Case Student")
+    sibling = Person.objects.create(student=student, role="sibling", name_en="Sibling")
+
+    response = signed_in.get(child_url("child_delete", student, "person", sibling))
+
+    assert response.status_code == 200
+    assert b">Delete</button>" in response.content
+    assert b"holds" not in response.content
+
+
+def test_opening_the_student_edit_page_logs_a_view(signed_in, user):
+    student = make_student("Case Student")
+
+    response = signed_in.get(reverse("cases:student_edit", args=[student.pk]))
+
+    assert response.status_code == 200
+    entry = AuditLog.objects.get()
+    assert (entry.user, entry.action, entry.target, entry.student) == (
+        user,
+        "view",
+        "student",
+        student,
+    )
+
+
+def test_opening_child_edit_and_delete_pages_logs_views(signed_in):
+    student = make_student("Case Student")
+    father = Person.objects.create(student=student, role="father", name_en="Father")
+    entry = HistoryEntry.objects.create(student=student, kind="education", place_name="School")
+
+    assert signed_in.get(child_url("child_edit", student, "person", father)).status_code == 200
+    assert signed_in.get(child_url("child_delete", student, "history", entry)).status_code == 200
+
+    logged = list(AuditLog.objects.order_by("id").values_list("action", "target", "student"))
+    assert logged == [("view", "person", student.pk), ("view", "history", student.pk)]
+
+
+def test_missing_rows_and_the_empty_add_form_log_no_view(signed_in):
+    student = make_student("Case Student")
+    other = Person.objects.create(
+        student=make_student("Other Student"), role="father", name_en="Other Father"
+    )
+
+    assert signed_in.get(reverse("cases:student_edit", args=[student.pk + 100])).status_code == 404
+    assert signed_in.get(child_url("child_edit", student, "person", other)).status_code == 404
+    assert signed_in.get(child_url("child_delete", student, "person", other)).status_code == 404
+    assert signed_in.get(reverse("cases:child_add", args=[student.pk, "person"])).status_code == 200
+
+    assert AuditLog.objects.count() == 0
+
+
+def _failing_record(*args, **kwargs):
+    raise RuntimeError("audit failed")
+
+
+def test_writes_are_undone_when_the_audit_row_fails(signed_in, monkeypatch):
+    student = make_student("Case Student")
+    father = Person.objects.create(student=student, role="father", name_en="Father")
+    sibling = Person.objects.create(student=student, role="sibling", name_en="Sibling")
+    monkeypatch.setattr("cases.views.record", _failing_record)
+
+    with pytest.raises(RuntimeError):
+        signed_in.post(
+            reverse("cases:student_edit", args=[student.pk]),
+            {"intake": "2027-10", "status": "active"},
+        )
+    with pytest.raises(RuntimeError):
+        signed_in.post(
+            reverse("cases:child_add", args=[student.pk, "person"]),
+            {"role": "mother", "name_en": "Mother"},
+        )
+    with pytest.raises(RuntimeError):
+        signed_in.post(
+            child_url("child_edit", student, "person", father),
+            {"role": "father", "name_en": "FATHER", "occupation": "Merchant", "sort_order": 1},
+        )
+    with pytest.raises(RuntimeError):
+        signed_in.post(child_url("child_delete", student, "person", sibling))
+
+    student.refresh_from_db()
+    father.refresh_from_db()
+    assert student.intake == "2027-04"
+    assert not student.people.filter(role="mother").exists()
+    assert father.occupation == ""
+    assert Person.objects.filter(pk=sibling.pk).exists()
+
+
+def test_unchanged_student_save_is_not_logged(signed_in):
+    student = make_student("Case Student")
+    before = student.updated_at
+
+    response = signed_in.post(
+        reverse("cases:student_edit", args=[student.pk]),
+        {"intake": "2027-04", "status": "active"},
+    )
+
+    student.refresh_from_db()
+    assert response.status_code == 302
+    assert response["Location"] == detail(student)
+    assert student.updated_at == before
+    assert AuditLog.objects.count() == 0
+
+
+def test_unchanged_person_save_is_not_logged(signed_in):
+    student = make_student("Case Student")
+    father = Person.objects.create(student=student, role="father", name_en="Father", sort_order=1)
+
+    response = signed_in.post(
+        child_url("child_edit", student, "person", father),
+        {"role": "father", "name_en": "FATHER", "sort_order": 1},
+    )
+
+    assert response.status_code == 302
+    assert response["Location"] == detail(student)
+    assert AuditLog.objects.count() == 0
+
+
+def test_sort_order_is_not_on_the_add_form_or_the_applicant_form():
+    student = make_student("Case Student")
+    father = Person.objects.create(student=student, role="father", name_en="Father", sort_order=1)
+
+    assert "sort_order" not in PersonForm(student=student).fields
+    assert "sort_order" not in PersonForm(student=student, instance=student.applicant).fields
+    assert "sort_order" in PersonForm(student=student, instance=father).fields
+
+
+def test_the_applicant_keeps_sort_order_zero_when_edited(signed_in):
+    student = make_student("Case Student")
+    applicant = student.applicant
+
+    response = signed_in.post(
+        child_url("child_edit", student, "person", applicant),
+        {"role": "self", "name_en": "Case Student", "occupation": "Student", "sort_order": 5},
+    )
+
+    applicant.refresh_from_db()
+    assert response.status_code == 302
+    assert (applicant.occupation, applicant.sort_order) == ("Student", 0)
+
+
+def test_family_member_sort_order_must_be_at_least_one(signed_in):
+    student = make_student("Case Student")
+    father = Person.objects.create(student=student, role="father", name_en="Father", sort_order=1)
+
+    response = signed_in.post(
+        child_url("child_edit", student, "person", father),
+        {"role": "father", "name_en": "FATHER", "sort_order": 0},
+    )
+
+    father.refresh_from_db()
+    assert response.status_code == 200
+    assert response.context["form"].errors["sort_order"]
+    assert father.sort_order == 1
+
+
+def test_person_name_too_long_after_capitals_is_a_form_error():
+    student = make_student("Case Student")
+    data = {"role": "father", "name_en": "\u00df" * 150}
+
+    form = PersonForm(data, student=student)
+
+    assert not form.is_valid()
+    assert "name_en" in form.errors
+
+
+def test_person_form_normalises_the_name():
+    student = make_student("Case Student")
+
+    form = PersonForm({"role": "father", "name_en": "  test   father "}, student=student)
+
+    assert form.is_valid()
+    assert form.cleaned_data["name_en"] == "TEST FATHER"
+
+
+def test_case_record_reads_the_people_once(signed_in):
+    student = make_student("Case Student")
+    Person.objects.create(student=student, role="father", name_en="Father")
+
+    with CaptureQueriesContext(connection) as queries:
+        response = signed_in.get(detail(student))
+
+    assert response.status_code == 200
+    people_reads = [q for q in queries if 'FROM "cases_person"' in q["sql"]]
+    assert len(people_reads) == 1
+
+
+def test_student_list_strips_the_intake_and_escapes_page_links(signed_in):
+    Student.objects.bulk_create([Student(intake="2027-10") for _ in range(51)])
+
+    response = signed_in.get(reverse("cases:student_list"), {"intake": " 2027-10 "})
+
+    assert response.context["intake"] == "2027-10"
+    assert b"?page=2&amp;q=&amp;intake=2027-10" in response.content

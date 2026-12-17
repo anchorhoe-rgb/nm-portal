@@ -105,3 +105,17 @@ def test_audit_row_can_point_at_a_student(student):
     entry = record(user, AuditLog.Action.VIEW, student=student)
 
     assert entry.student == student
+
+
+def test_history_entries_without_a_start_date_come_last(student):
+    undated = HistoryEntry.objects.create(
+        student=student, kind=HistoryEntry.Kind.EMPLOYMENT, place_name="Undated job"
+    )
+    dated = HistoryEntry.objects.create(
+        student=student,
+        kind=HistoryEntry.Kind.EDUCATION,
+        place_name="Primary school",
+        start_date=datetime.date(2007, 6, 1),
+    )
+
+    assert list(student.history.all()) == [dated, undated]

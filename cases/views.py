@@ -54,7 +54,7 @@ class StudentListView(LoginRequiredMixin, ListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["q"] = self.request.GET.get("q", "")
-        context["intake"] = self.request.GET.get("intake", "")
+        context["intake"] = self.request.GET.get("intake", "").strip()
         context["intakes"] = (
             Student.objects.order_by("-intake").values_list("intake", flat=True).distinct()
         )
@@ -79,6 +79,10 @@ class StudentDetailView(LoginRequiredMixin, DetailView):
     model = Student
     template_name = "cases/student_detail.html"
     context_object_name = "student"
+
+    def get_queryset(self):
+        # One people query serves the heading, the title and the people table.
+        return Student.objects.prefetch_related("people")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -106,15 +110,23 @@ class StudentUpdateView(LoginRequiredMixin, UpdateView):
     template_name = "cases/student_form.html"
     context_object_name = "student"
 
+    def get(self, request, *args, **kwargs):
+        response = super().get(request, *args, **kwargs)
+        record(request.user, AuditLog.Action.VIEW, target="student", student=self.object)
+        return response
+
     def form_valid(self, form):
-        self.object = form.save()
-        record(
-            self.request.user,
-            AuditLog.Action.UPDATE,
-            target="student",
-            detail=", ".join(form.changed_data)[:200],
-            student=self.object,
-        )
+        if not form.changed_data:
+            return redirect("cases:student_detail", pk=self.object.pk)
+        with transaction.atomic():
+            self.object = form.save()
+            record(
+                self.request.user,
+                AuditLog.Action.UPDATE,
+                target="student",
+                detail=", ".join(form.changed_data)[:200],
+                student=self.object,
+            )
         return redirect("cases:student_detail", pk=self.object.pk)
 
 
@@ -167,22 +179,35 @@ class ChildFormMixin(ChildMixin):
 
 class ChildCreateView(ChildFormMixin, CreateView):
     def form_valid(self, form):
-        self.object = form.save()
-        if self.model is Person:
-            apply_default_order(self.student)
-        self.log(AuditLog.Action.CREATE)
+        with transaction.atomic():
+            self.object = form.save()
+            if self.model is Person:
+                apply_default_order(self.student)
+            self.log(AuditLog.Action.CREATE)
         return redirect(self.get_success_url())
 
 
 class ChildUpdateView(ChildFormMixin, UpdateView):
+    def get(self, request, *args, **kwargs):
+        response = super().get(request, *args, **kwargs)
+        self.log(AuditLog.Action.VIEW)
+        return response
+
     def form_valid(self, form):
-        self.object = form.save()
+        if not form.changed_data:
+            return redirect(self.get_success_url())
         changed = set(form.changed_data)
-        # A new birth date or role re-orders the family, unless the order
-        # itself was set by hand in the same edit.
-        if self.model is Person and changed & {"birth_date", "role"} and "sort_order" not in changed:
-            apply_default_order(self.student)
-        self.log(AuditLog.Action.UPDATE, ", ".join(form.changed_data))
+        with transaction.atomic():
+            self.object = form.save()
+            # A new birth date or role re-orders the family, unless the order
+            # itself was set by hand in the same edit.
+            if (
+                self.model is Person
+                and changed & {"birth_date", "role"}
+                and "sort_order" not in changed
+            ):
+                apply_default_order(self.student)
+            self.log(AuditLog.Action.UPDATE, ", ".join(form.changed_data))
         return redirect(self.get_success_url())
 
 
@@ -196,7 +221,38 @@ class ChildDeleteView(ChildMixin, DeleteView):
             queryset = queryset.exclude(role=Person.Role.SELF)
         return queryset
 
+    def blocked_message(self):
+        """Why this row cannot be deleted yet, or an empty string."""
+        if self.model is not Person:
+            return ""
+        accounts = self.object.bank_accounts.count()
+        businesses = self.object.businesses.count()
+        if not accounts and not businesses:
+            return ""
+        return (
+            f"This person holds {accounts} bank account(s) and {businesses} business(es). "
+            "Delete or move those first."
+        )
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["blocked_message"] = self.blocked_message()
+        return context
+
+    def get(self, request, *args, **kwargs):
+        response = super().get(request, *args, **kwargs)
+        self.log(AuditLog.Action.VIEW)
+        return response
+
+    def post(self, request, *args, **kwargs):
+        self.object = self.get_object()
+        if self.blocked_message():
+            # Deleting would silently take the accounts and businesses too.
+            return self.render_to_response(self.get_context_data())
+        return super().post(request, *args, **kwargs)
+
     def form_valid(self, form):
-        self.object.delete()
-        self.log(AuditLog.Action.DELETE)
+        with transaction.atomic():
+            self.object.delete()
+            self.log(AuditLog.Action.DELETE)
         return redirect(self.get_success_url())

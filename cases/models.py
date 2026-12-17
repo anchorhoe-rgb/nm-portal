@@ -1,5 +1,5 @@
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 
 
 class Student(models.Model):
@@ -120,7 +120,7 @@ class HistoryEntry(models.Model):
     note = models.CharField(max_length=200, blank=True)
 
     class Meta:
-        ordering = ["start_date", "id"]
+        ordering = [F("start_date").asc(nulls_last=True), "id"]
         verbose_name_plural = "history entries"
 
     def __str__(self):

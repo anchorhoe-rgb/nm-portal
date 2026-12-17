@@ -2,10 +2,16 @@
 {% block title %}Delete {{ kind_label }}{% endblock %}
 {% block content %}
   <h1>Delete {{ kind_label }}</h1>
-  <p>Delete <strong>{{ object }}</strong> from the case of {{ student }}? This cannot be undone.</p>
-  <form method="post">
-    {% csrf_token %}
-    <button type="submit">Delete</button>
-    <a class="button" href="{% url 'cases:student_detail' student.pk %}">Cancel</a>
-  </form>
+  {% if blocked_message %}
+    <p><strong>{{ object }}</strong> cannot be deleted from the case of {{ student }}.</p>
+    <p>{{ blocked_message }}</p>
+    <p><a class="button" href="{% url 'cases:student_detail' student.pk %}">Back to the case</a></p>
+  {% else %}
+    <p>Delete <strong>{{ object }}</strong> from the case of {{ student }}? This cannot be undone.</p>
+    <form method="post">
+      {% csrf_token %}
+      <button type="submit">Delete</button>
+      <a class="button" href="{% url 'cases:student_detail' student.pk %}">Cancel</a>
+    </form>
+  {% endif %}
 {% endblock %}

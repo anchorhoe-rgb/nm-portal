@@ -76,6 +76,29 @@ class PersonForm(StudentScopedForm):
         ]
         widgets = {"birth_date": _date()}
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # A new person is placed by the default family order, and the
+        # student's own record always keeps position 0.
+        if not self.instance.pk or self.instance.role == Person.Role.SELF:
+            del self.fields["sort_order"]
+
+    def clean_name_en(self):
+        # Same rule as Person.save(); capitals can make a name longer.
+        name = " ".join(self.cleaned_data["name_en"].upper().split())
+        max_length = Person._meta.get_field("name_en").max_length
+        if len(name) > max_length:
+            raise forms.ValidationError(
+                f"This name is too long once written in capitals (at most {max_length} characters)."
+            )
+        return name
+
+    def clean_sort_order(self):
+        sort_order = self.cleaned_data["sort_order"]
+        if sort_order < 1:
+            raise forms.ValidationError("Family members are numbered from 1.")
+        return sort_order
+
     def clean_role(self):
         role = self.cleaned_data["role"]
         was_applicant = bool(self.instance.pk) and self.instance.role == Person.Role.SELF
