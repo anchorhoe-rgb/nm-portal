@@ -10,9 +10,17 @@ from accounts.models import User
 pytestmark = pytest.mark.django_db
 
 
+def good_claims(email):
+    """What Google says about a verified Workspace account at this address."""
+    return {"email": email, "email_verified": True, "hd": email.rpartition("@")[2]}
+
+
 class FakeSocialLogin:
-    def __init__(self, email, is_existing=False):
+    def __init__(self, email, is_existing=False, claims=None):
         self.user = SimpleNamespace(email=email)
+        self.account = SimpleNamespace(
+            extra_data=good_claims(email) if claims is None else claims
+        )
         self.is_existing = is_existing
         self.connected_to = None
 
@@ -68,6 +76,42 @@ def test_deactivated_returning_user_is_refused(request_):
 
     with pytest.raises(ImmediateHttpResponse):
         WorkspaceAdapter().pre_social_login(request_, login)
+
+
+def test_invited_user_without_hosted_domain_is_refused(request_):
+    User.objects.create(email="staff@school.test")
+    claims = {"email": "staff@school.test", "email_verified": True}
+    login = FakeSocialLogin("staff@school.test", claims=claims)
+
+    with pytest.raises(ImmediateHttpResponse) as caught:
+        WorkspaceAdapter().pre_social_login(request_, login)
+
+    assert caught.value.response.status_code == 403
+    assert login.connected_to is None
+
+
+def test_invited_user_with_unverified_email_is_refused(request_):
+    User.objects.create(email="staff@school.test")
+    claims = {"email": "staff@school.test", "email_verified": False, "hd": "school.test"}
+    login = FakeSocialLogin("staff@school.test", claims=claims)
+
+    with pytest.raises(ImmediateHttpResponse) as caught:
+        WorkspaceAdapter().pre_social_login(request_, login)
+
+    assert caught.value.response.status_code == 403
+    assert login.connected_to is None
+
+
+def test_returning_user_whose_claims_are_now_off_domain_is_refused(request_):
+    User.objects.create(email="staff@school.test")
+    claims = {"email": "staff@example.test", "email_verified": True, "hd": "example.test"}
+    login = FakeSocialLogin("staff@school.test", is_existing=True, claims=claims)
+
+    with pytest.raises(ImmediateHttpResponse) as caught:
+        WorkspaceAdapter().pre_social_login(request_, login)
+
+    assert caught.value.response.status_code == 403
+    assert login.connected_to is None
 
 
 def test_nobody_can_sign_themselves_up(request_):

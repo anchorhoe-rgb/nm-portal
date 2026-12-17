@@ -28,6 +28,15 @@ class User(AbstractUser):
         # one switch to think about, not three.
         self.is_staff = self.is_administrator
         self.is_superuser = self.is_administrator
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            # A partial save still has to write what was derived above.
+            update_fields = set(update_fields)
+            if "is_administrator" in update_fields:
+                update_fields |= {"is_staff", "is_superuser"}
+            if "email" in update_fields:
+                update_fields.add("username")
+            kwargs["update_fields"] = update_fields
         super().save(*args, **kwargs)
 
     def __str__(self):

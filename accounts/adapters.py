@@ -4,7 +4,7 @@ from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from django.conf import settings
 from django.shortcuts import render
 
-from .rules import find_allowed_user
+from .rules import find_allowed_user, is_workspace_account
 
 
 class AccountAdapter(DefaultAccountAdapter):
@@ -20,7 +20,12 @@ class WorkspaceAdapter(DefaultSocialAccountAdapter):
         return False
 
     def pre_social_login(self, request, sociallogin):
-        user = find_allowed_user(sociallogin.user.email, settings.WORKSPACE_DOMAIN)
+        # Google's own claims come first: allauth refreshes them on every
+        # login, so a returning person is checked again each time.
+        claims = getattr(sociallogin.account, "extra_data", None)
+        user = None
+        if is_workspace_account(claims, settings.WORKSPACE_DOMAIN):
+            user = find_allowed_user(sociallogin.user.email, settings.WORKSPACE_DOMAIN)
         if user is None:
             response = render(request, "accounts/refused.html", status=403)
             raise ImmediateHttpResponse(response)
