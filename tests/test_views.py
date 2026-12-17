@@ -501,3 +501,63 @@ def test_student_list_strips_the_intake_and_escapes_page_links(signed_in):
 
     assert response.context["intake"] == "2027-10"
     assert b"?page=2&amp;q=&amp;intake=2027-10" in response.content
+
+
+def _family_by_hand(signed_in):
+    """A case whose two siblings were put in reverse order by hand."""
+    student = make_student("Case Student")
+    add = reverse("cases:child_add", args=[student.pk, "person"])
+    signed_in.post(add, {"role": "sibling", "name_en": "Older", "birth_date": "2001-01-01"})
+    signed_in.post(add, {"role": "sibling", "name_en": "Younger", "birth_date": "2005-01-01"})
+    older = Person.objects.get(name_en="OLDER")
+    younger = Person.objects.get(name_en="YOUNGER")
+    for person, position in ((younger, 1), (older, 2)):
+        signed_in.post(
+            child_url("child_edit", student, "person", person),
+            {
+                "role": "sibling",
+                "name_en": person.name_en,
+                "birth_date": person.birth_date.isoformat(),
+                "sort_order": position,
+            },
+        )
+    return student, older, younger
+
+
+def _names_in_order(student):
+    return [p.name_en for p in student.people.exclude(role=Person.Role.SELF)]
+
+
+def test_setting_the_order_by_hand_is_remembered_on_the_case(signed_in):
+    student, _, _ = _family_by_hand(signed_in)
+
+    student.refresh_from_db()
+    assert student.family_order_by_hand is True
+    assert _names_in_order(student) == ["YOUNGER", "OLDER"]
+
+
+def test_a_new_case_is_not_ordered_by_hand(signed_in):
+    assert make_student("Case Student").family_order_by_hand is False
+
+
+def test_hand_order_is_kept_when_a_birth_date_or_role_changes_later(signed_in):
+    student, older, _ = _family_by_hand(signed_in)
+
+    signed_in.post(
+        child_url("child_edit", student, "person", older),
+        {"role": "father", "name_en": "OLDER", "birth_date": "1970-01-01", "sort_order": 2},
+    )
+
+    assert _names_in_order(student) == ["YOUNGER", "OLDER"]
+
+
+def test_hand_order_is_kept_when_a_person_is_added_and_they_go_last(signed_in):
+    student, _, _ = _family_by_hand(signed_in)
+
+    signed_in.post(
+        reverse("cases:child_add", args=[student.pk, "person"]),
+        {"role": "father", "name_en": "Father", "birth_date": "1970-01-01"},
+    )
+
+    assert _names_in_order(student) == ["YOUNGER", "OLDER", "FATHER"]
+    assert Person.objects.get(name_en="FATHER").sort_order == 3

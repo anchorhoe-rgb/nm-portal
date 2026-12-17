@@ -23,6 +23,10 @@ class Student(models.Model):
         "Exchange rate (yen per kyat)", max_digits=12, decimal_places=6, null=True, blank=True
     )
     exchange_rate_date = models.DateField(null=True, blank=True)
+    family_order_by_hand = models.BooleanField(
+        default=False,
+        help_text="Set once staff change a family position. The order is then left alone.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

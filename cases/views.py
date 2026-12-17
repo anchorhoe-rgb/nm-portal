@@ -19,7 +19,7 @@ from .forms import (
     StudentForm,
 )
 from .models import Application, BankAccount, Business, HistoryEntry, Person, Student
-from .ordering import apply_default_order
+from .ordering import apply_default_order, place_new_person
 
 # The parts of a case that are added, edited and deleted on the case record.
 # kind in the URL -> (model, form, label shown to staff)
@@ -182,7 +182,7 @@ class ChildCreateView(ChildFormMixin, CreateView):
         with transaction.atomic():
             self.object = form.save()
             if self.model is Person:
-                apply_default_order(self.student)
+                place_new_person(self.student, self.object)
             self.log(AuditLog.Action.CREATE)
         return redirect(self.get_success_url())
 
@@ -199,14 +199,14 @@ class ChildUpdateView(ChildFormMixin, UpdateView):
         changed = set(form.changed_data)
         with transaction.atomic():
             self.object = form.save()
-            # A new birth date or role re-orders the family, unless the order
-            # itself was set by hand in the same edit.
-            if (
-                self.model is Person
-                and changed & {"birth_date", "role"}
-                and "sort_order" not in changed
-            ):
-                apply_default_order(self.student)
+            if self.model is Person:
+                if "sort_order" in changed:
+                    # From now on this family's order belongs to staff.
+                    if not self.student.family_order_by_hand:
+                        self.student.family_order_by_hand = True
+                        self.student.save(update_fields=["family_order_by_hand", "updated_at"])
+                elif changed & {"birth_date", "role"} and not self.student.family_order_by_hand:
+                    apply_default_order(self.student)
             self.log(AuditLog.Action.UPDATE, ", ".join(form.changed_data))
         return redirect(self.get_success_url())
 
