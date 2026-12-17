@@ -1,0 +1,9 @@
+private/
+.env
+.env.*
+.venv/
+.git/
+db.sqlite3
+staticfiles/
+__pycache__/
+.pytest_cache/
