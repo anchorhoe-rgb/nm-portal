@@ -38,6 +38,7 @@ INSTALLED_APPS = [
     "allauth.socialaccount",
     "allauth.socialaccount.providers.google",
     "accounts",
+    "audit",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
