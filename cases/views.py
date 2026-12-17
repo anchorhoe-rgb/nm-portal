@@ -1,14 +1,36 @@
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
 from django.db.models import Q
-from django.shortcuts import redirect
-from django.views.generic import FormView, ListView
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse
+from django.views.generic import CreateView, DeleteView, DetailView, FormView, ListView, UpdateView
 
 from audit.models import AuditLog
 from audit.services import record
 
-from .forms import StudentCreateForm
-from .models import Person, Student
+from .forms import (
+    ApplicationForm,
+    BankAccountForm,
+    BusinessForm,
+    HistoryEntryForm,
+    PersonForm,
+    StudentCreateForm,
+    StudentForm,
+)
+from .models import Application, BankAccount, Business, HistoryEntry, Person, Student
+from .ordering import apply_default_order
+
+# The parts of a case that are added, edited and deleted on the case record.
+# kind in the URL -> (model, form, label shown to staff)
+KINDS = {
+    "person": (Person, PersonForm, "person"),
+    "history": (HistoryEntry, HistoryEntryForm, "history entry"),
+    "bank": (BankAccount, BankAccountForm, "bank account"),
+    "business": (Business, BusinessForm, "business"),
+    "application": (Application, ApplicationForm, "application"),
+}
+_HELD_BY_PERSON = (BankAccount, Business)
 
 
 class StudentListView(LoginRequiredMixin, ListView):
@@ -51,3 +73,130 @@ class StudentCreateView(LoginRequiredMixin, FormView):
             )
             record(self.request.user, AuditLog.Action.CREATE, target="student", student=student)
         return redirect("cases:student_detail", pk=student.pk)
+
+
+class StudentDetailView(LoginRequiredMixin, DetailView):
+    model = Student
+    template_name = "cases/student_detail.html"
+    context_object_name = "student"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        student = self.object
+        context["people"] = student.people.all()
+        context["history"] = student.history.all()
+        context["bank_accounts"] = BankAccount.objects.filter(
+            person__student=student
+        ).select_related("person")
+        context["businesses"] = Business.objects.filter(person__student=student).select_related(
+            "person"
+        )
+        context["applications"] = student.applications.select_related("school")
+        return context
+
+    def get(self, request, *args, **kwargs):
+        response = super().get(request, *args, **kwargs)
+        record(request.user, AuditLog.Action.VIEW, target="student", student=self.object)
+        return response
+
+
+class StudentUpdateView(LoginRequiredMixin, UpdateView):
+    model = Student
+    form_class = StudentForm
+    template_name = "cases/student_form.html"
+    context_object_name = "student"
+
+    def form_valid(self, form):
+        self.object = form.save()
+        record(
+            self.request.user,
+            AuditLog.Action.UPDATE,
+            target="student",
+            detail=", ".join(form.changed_data)[:200],
+            student=self.object,
+        )
+        return redirect("cases:student_detail", pk=self.object.pk)
+
+
+class ChildMixin(LoginRequiredMixin):
+    """Shared by the add, edit and delete views for one part of a case."""
+
+    def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return self.handle_no_permission()
+        if kwargs["kind"] not in KINDS:
+            raise Http404("Unknown part of a case")
+        self.kind = kwargs["kind"]
+        # Not form_class: the delete view must keep Django's empty confirm form.
+        self.model, self.child_form_class, self.kind_label = KINDS[self.kind]
+        self.student = get_object_or_404(Student, pk=kwargs["student_pk"])
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_queryset(self):
+        # Only rows that belong to the student in the URL.
+        if self.model in _HELD_BY_PERSON:
+            return self.model.objects.filter(person__student=self.student)
+        return self.model.objects.filter(student=self.student)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["student"] = self.student
+        context["kind_label"] = self.kind_label
+        return context
+
+    def get_success_url(self):
+        return reverse("cases:student_detail", args=[self.student.pk])
+
+    def log(self, action, detail=""):
+        record(
+            self.request.user, action, target=self.kind, detail=detail[:200], student=self.student
+        )
+
+
+class ChildFormMixin(ChildMixin):
+    template_name = "cases/child_form.html"
+
+    def get_form_class(self):
+        return self.child_form_class
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["student"] = self.student
+        return kwargs
+
+
+class ChildCreateView(ChildFormMixin, CreateView):
+    def form_valid(self, form):
+        self.object = form.save()
+        if self.model is Person:
+            apply_default_order(self.student)
+        self.log(AuditLog.Action.CREATE)
+        return redirect(self.get_success_url())
+
+
+class ChildUpdateView(ChildFormMixin, UpdateView):
+    def form_valid(self, form):
+        self.object = form.save()
+        changed = set(form.changed_data)
+        # A new birth date or role re-orders the family, unless the order
+        # itself was set by hand in the same edit.
+        if self.model is Person and changed & {"birth_date", "role"} and "sort_order" not in changed:
+            apply_default_order(self.student)
+        self.log(AuditLog.Action.UPDATE, ", ".join(form.changed_data))
+        return redirect(self.get_success_url())
+
+
+class ChildDeleteView(ChildMixin, DeleteView):
+    template_name = "cases/child_confirm_delete.html"
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.model is Person:
+            # The student's own record is removed only with the whole case.
+            queryset = queryset.exclude(role=Person.Role.SELF)
+        return queryset
+
+    def form_valid(self, form):
+        self.object.delete()
+        self.log(AuditLog.Action.DELETE)
+        return redirect(self.get_success_url())

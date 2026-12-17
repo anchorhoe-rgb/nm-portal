@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{% if object %}Edit{% else %}Add{% endif %} {{ kind_label }}{% endblock %}
+{% block content %}
+  <h1>{% if object %}Edit{% else %}Add{% endif %} {{ kind_label }}</h1>
+  <p class="muted">{{ student }}</p>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Save</button>
+    <a class="button" href="{% url 'cases:student_detail' student.pk %}">Cancel</a>
+  </form>
+{% endblock %}
