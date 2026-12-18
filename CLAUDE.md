@@ -49,20 +49,30 @@ Before committing any task, and again before opening a pull request, run the `nm
 
 The commit half of this gate is checked by a hook as well as written down. `.claude/settings.json` runs `.claude/hooks/review-gate.sh` before every shell command Claude Code issues. When the command is a `git commit`, the hook refuses it unless all of these hold:
 
-- **The commit runs on its own.** Nothing comes before it in the same call except `cd <dir> &&`, and there is only one commit per call. Staging and committing in one command is refused, because the hook looks at the staging area before the command starts.
+- **The commit comes first, from the Bash tool.** The command starts with the two words `git commit`, with nothing before them and nothing between them (no `cd`, no `-c key=value`, no `-C <dir>`). There is no second commit in the call, and no `$( )`, backticks, `<( )` or `>( )` anywhere in it, message included. This is because the hook looks at the staging area before the command starts. Pass the message with `-F <file>` or plain `-m`; a message built with `$(cat <<EOF ...)` is refused. What follows the commit in the same call is not checked.
 - **No tracked file has unstaged changes.** So `git commit -a` or `git commit <path>` cannot commit anything that is not already staged. Stage the changes, or set them aside with `git stash --keep-index`.
 - **The staged change is the one `nm-reviewer` approved.** On `APPROVE`, `nm-reviewer` records a fingerprint of the staged diff in `.claude/review-approved` (git-ignored). Staging anything afterwards changes the fingerprint, so the change must be reviewed again. With nothing staged, only a message-only `--amend` goes through.
 
 So the order is always: stage by name, review, then commit as a separate command.
 
+When Claude Code tells the hook which folder the shell is in, the hook judges that repository, so a commit in another worktree is checked against that worktree's staged change and its own approval record. When it does not, the hook judges this project folder.
+
 What the hook does not do. These stay rules for Claude Code to follow:
 
 - **Only `nm-reviewer` records an approval.** Never run `review-gate.sh approve` yourself and never write `.claude/review-approved`. The hook cannot tell who ran it.
 - **If the gate refuses a commit, do the review.** Do not edit the hook, the settings or the approval record to get past it, and do not commit through another tool.
-- **Other commands that create commits are not checked:** `git merge`, `git rebase`, `git cherry-pick`, `git revert`, `git am`. Do not use them to bring in unreviewed work.
+- **Other commands that create commits are not checked:** `git merge`, `git rebase`, `git cherry-pick`, `git revert`, `git am`, and `git commit-tree` with `git update-ref`. Do not use them to bring in unreviewed work.
+- **A git alias for commit is not recognised.** A command that sets or names an alias (`alias.`) is refused, but one already in the git configuration is not seen. Do not create one.
+- **A git `pre-commit` hook runs after the check.** If one is ever added, it must not stage files.
+- **A commit hidden from the text of the command is not seen:** one built from variables, run through `eval`, or sitting inside a script file. Never commit that way.
+- **`git commit <path>` with a clean working tree commits only part of the approved change.** Nothing unreviewed gets in, but do not use it.
 - **A commit typed by hand in a terminal is not checked.** The hook covers Claude Code in this folder only.
 - **If the hook itself fails to run** (the script is missing, or it times out), the command is not blocked.
-- A command that only mentions a commit in some text (a message, a document) can be refused too. Put that text in a file and pass the file instead.
+
+Where the hook refuses more than a commit:
+
+- Detection is deliberately loose: any command where the word `git` is followed, before the next `;`, `&` or `|`, by the word `commit` is treated as a commit. So a command that only mentions one in some text (a message, a search such as `git log --grep commit`, a document) is refused too. Put that text in a file and pass the file instead, or write `--grep=commit`.
+- If neither `jq` nor the project's virtual environment is available, the hook cannot read commands, and refuses every command whose text has `git` followed by `commit`, read-only ones included.
 
 The gate script is a bash script. Run it from the Bash tool, not from PowerShell.
 
