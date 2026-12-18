@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}{{ student }}{% endblock %}
+{% block content %}
+  <p><a href="{% url 'cases:student_list' %}">All students</a></p>
+  <h1>{{ student.applicant.name_en|default:"Unnamed student" }}</h1>
+  <p class="muted">Intake {{ student.intake }} · {{ student.get_status_display }}</p>
+
+  <h2>Case details</h2>
+  <table>
+    <tr><th>Passport number</th><td>{{ student.passport_number }}</td></tr>
+    <tr><th>Issued / expires</th><td>{{ student.passport_issue_date|date:"Y-m-d" }} / {{ student.passport_expiry_date|date:"Y-m-d" }}</td></tr>
+    <tr><th>Issuing authority</th><td>{{ student.passport_authority }}</td></tr>
+    <tr><th>Place of birth</th><td>{{ student.place_of_birth }}</td></tr>
+    <tr><th>Exchange rate</th><td>{{ student.exchange_rate|default_if_none:"" }} {% if student.exchange_rate_date %}({{ student.exchange_rate_date|date:"Y-m-d" }}){% endif %}</td></tr>
+  </table>
+  <p><a class="button" href="{% url 'cases:student_edit' student.pk %}">Edit case details</a></p>
+
+  <h2>People</h2>
+  <table>
+    <thead><tr><th>Name</th><th>Role</th><th>Born</th><th>ID number</th><th>Occupation</th><th></th></tr></thead>
+    <tbody>
+      {% for person in people %}
+        <tr>
+          <td>{{ person.name_en }}{% if person.is_sponsor %} <span class="muted">(sponsor)</span>{% endif %}</td>
+          <td>{{ person.get_role_display }}</td>
+          <td>{{ person.birth_date|date:"Y-m-d" }}</td>
+          <td>{{ person.national_id }}</td>
+          <td>{{ person.occupation }}</td>
+          <td>
+            <a href="{% url 'cases:child_edit' student.pk 'person' person.pk %}">Edit</a>
+            {% if person.role != "self" %}· <a href="{% url 'cases:child_delete' student.pk 'person' person.pk %}">Delete</a>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p><a class="button" href="{% url 'cases:child_add' student.pk 'person' %}">Add person</a></p>
+  {% if student.family_order_by_hand %}
+    <form method="post" action="{% url 'cases:family_order_reset' student.pk %}">
+      {% csrf_token %}
+      <p class="muted">The family order was set by hand, so it no longer changes on its own.</p>
+      <button type="submit">Return to automatic order</button>
+    </form>
+  {% endif %}
+
+  <h2>History</h2>
+  <table>
+    <thead><tr><th>Kind</th><th>Name</th><th>Address</th><th>From</th><th>To</th><th></th></tr></thead>
+    <tbody>
+      {% for entry in history %}
+        <tr>
+          <td>{{ entry.get_kind_display }}</td>
+          <td>{{ entry.place_name }}</td>
+          <td>{{ entry.address }}</td>
+          <td>{{ entry.start_date|date:"Y-m" }}</td>
+          <td>{% if entry.ongoing %}Until now{% else %}{{ entry.end_date|date:"Y-m" }}{% endif %}</td>
+          <td>
+            <a href="{% url 'cases:child_edit' student.pk 'history' entry.pk %}">Edit</a>
+            · <a href="{% url 'cases:child_delete' student.pk 'history' entry.pk %}">Delete</a>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="6" class="muted">Nothing entered yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p><a class="button" href="{% url 'cases:child_add' student.pk 'history' %}">Add history entry</a></p>
+
+  <h2>Bank accounts</h2>
+  <table>
+    <thead><tr><th>Holder</th><th>Bank</th><th>Account number</th><th>Type</th><th></th></tr></thead>
+    <tbody>
+      {% for account in bank_accounts %}
+        <tr>
+          <td>{{ account.person.name_en }}</td>
+          <td>{{ account.bank }}</td>
+          <td>{{ account.account_number }}</td>
+          <td>{{ account.account_type }}</td>
+          <td>
+            <a href="{% url 'cases:child_edit' student.pk 'bank' account.pk %}">Edit</a>
+            · <a href="{% url 'cases:child_delete' student.pk 'bank' account.pk %}">Delete</a>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="muted">Nothing entered yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p><a class="button" href="{% url 'cases:child_add' student.pk 'bank' %}">Add bank account</a></p>
+
+  <h2>Businesses</h2>
+  <table>
+    <thead><tr><th>Owner</th><th>Name</th><th>Address</th><th>Licence</th><th></th></tr></thead>
+    <tbody>
+      {% for business in businesses %}
+        <tr>
+          <td>{{ business.person.name_en }}</td>
+          <td>{{ business.name }}</td>
+          <td>{{ business.address }}</td>
+          <td>{{ business.licence_number }}</td>
+          <td>
+            <a href="{% url 'cases:child_edit' student.pk 'business' business.pk %}">Edit</a>
+            · <a href="{% url 'cases:child_delete' student.pk 'business' business.pk %}">Delete</a>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="muted">Nothing entered yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p><a class="button" href="{% url 'cases:child_add' student.pk 'business' %}">Add business</a></p>
+
+  <h2>Applications</h2>
+  <table>
+    <thead><tr><th>School</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+      {% for application in applications %}
+        <tr>
+          <td>{{ application.school.name }}</td>
+          <td>{{ application.get_status_display }}</td>
+          <td>
+            <a href="{% url 'cases:child_edit' student.pk 'application' application.pk %}">Edit</a>
+            · <a href="{% url 'cases:child_delete' student.pk 'application' application.pk %}">Delete</a>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="3" class="muted">Not applying to any school yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p><a class="button" href="{% url 'cases:child_add' student.pk 'application' %}">Add application</a></p>
+{% endblock %}

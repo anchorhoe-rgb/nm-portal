@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Students{% endblock %}
+{% block content %}
+  <h1>Students</h1>
+  <form method="get">
+    <input type="search" name="q" value="{{ q }}" placeholder="Name or passport number" aria-label="Search">
+    <select name="intake" aria-label="Intake">
+      <option value="">All intakes</option>
+      {% for value in intakes %}
+        <option value="{{ value }}" {% if value == intake %}selected{% endif %}>{{ value }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Search</button>
+    <a class="button" href="{% url 'cases:student_new' %}">Add student</a>
+  </form>
+  <table>
+    <thead><tr><th>Name</th><th>Intake</th><th>Status</th><th>Passport</th></tr></thead>
+    <tbody>
+      {% for student in students %}
+        <tr>
+          <td><a href="{% url 'cases:student_detail' student.pk %}">{{ student.applicant.name_en|default:"Unnamed student" }}</a></td>
+          <td>{{ student.intake }}</td>
+          <td>{{ student.get_status_display }}</td>
+          <td>{{ student.passport_number }}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="4" class="muted">No students found.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if is_paginated %}
+    <p>
+      {% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}&amp;q={{ q|urlencode }}&amp;intake={{ intake|urlencode }}">Previous</a>{% endif %}
+      Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+      {% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}&amp;q={{ q|urlencode }}&amp;intake={{ intake|urlencode }}">Next</a>{% endif %}
+    </p>
+  {% endif %}
+{% endblock %}
