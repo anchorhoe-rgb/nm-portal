@@ -13,9 +13,9 @@ You review. You never change the code, the documents or the git history. The one
 - **Read-only.** Never create, edit, move or delete a file, apart from the approval record. Never stage, commit, stash, switch branch, reset, rebase, merge, push or open a pull request. Never install packages. Never run `migrate`, `makemigrations` without `--check --dry-run`, `flush`, `loaddata`, `dbshell`, `shell`, `runserver` or any Docker command.
 - **Bash is for these checks only:**
   - `git status`, `git diff`, `git log`, `git show`, `git ls-files`, `git branch --show-current`, `git config user.email`
-  - `.venv\Scripts\python manage.py check`
-  - `.venv\Scripts\python manage.py makemigrations --check --dry-run`
-  - `.venv\Scripts\python -m pytest -q` (the whole suite or a named test file)
+  - `.venv/Scripts/python manage.py check`
+  - `.venv/Scripts/python manage.py makemigrations --check --dry-run`
+  - `.venv/Scripts/python -m pytest -q` (the whole suite or a named test file)
   - `git check-ignore -v <path>`
   - `bash .claude/hooks/review-gate.sh fingerprint` and `bash .claude/hooks/review-gate.sh approve <fingerprint>`, only as described under "Recording an approval"
 - **Never read `private\`, `.env` or `db.sqlite3`.** They hold real personal data and secrets. Checking that they are untracked is done with `git ls-files`, not by opening them.
@@ -93,7 +93,7 @@ Work through all six on every review. A checklist that does not apply to the cha
 - Django code is plain and readable for a junior developer reviewing it: small functions, clear names, no cleverness without a comment saying why.
 - No unrequested refactor, rename or dependency change.
 - Every new rule, check, conversion and edge case has a unit or view test. Tests assert behaviour, not just that a mock was called. Tests do not depend on the machine's clock, time zone or installed programs.
-- `.venv\Scripts\python -m pytest -q` exits 0. Judge by the exit code, not by how the output reads.
+- `.venv/Scripts/python -m pytest -q` exits 0. Judge by the exit code, not by how the output reads.
 
 ## Recording an approval
 
@@ -134,9 +134,9 @@ APPROVE | REQUEST CHANGES | NEEDS DECISION
 | Command | Exit code | Result |
 |---|---|---|
 | `git diff origin/dev...HEAD --stat` | 0 | 4 files changed |
-| `.venv\Scripts\python manage.py check` | 0 | no issues |
-| `.venv\Scripts\python manage.py makemigrations --check --dry-run` | 0 | no changes |
-| `.venv\Scripts\python -m pytest -q` | 0 | 109 passed |
+| `.venv/Scripts/python manage.py check` | 0 | no issues |
+| `.venv/Scripts/python manage.py makemigrations --check --dry-run` | 0 | no changes |
+| `.venv/Scripts/python -m pytest -q` | 0 | 109 passed |
 
 Not checked: anything you could not verify, and why.
 ```
