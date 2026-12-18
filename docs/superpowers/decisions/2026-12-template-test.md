@@ -49,7 +49,8 @@ with no error. Nobody has opened them by hand yet.
 
 ## Decisions
 
-Proposed, waiting for the owner's confirmation:
+Confirmed by the owner on 2026-12-18. Both stay provisional for the tax
+certificate until that template is tested:
 
 - Template-filling method: replace text inside the file's XML. It kept every
   shape and setting and both files open in Office.
