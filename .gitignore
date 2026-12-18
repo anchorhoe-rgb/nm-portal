@@ -15,3 +15,11 @@ __pycache__/
 # local database and collected static files
 db.sqlite3
 staticfiles/
+
+# Claude Code: the reviewer agent, the review gate and the shared settings are
+# tracked; machine-local files (launch.json, settings.local.json, the recorded
+# approval) are not
+.claude/*
+!.claude/agents/
+!.claude/hooks/
+!.claude/settings.json
