@@ -4,6 +4,7 @@ from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
+from django.views import View
 from django.views.generic import CreateView, DeleteView, DetailView, FormView, ListView, UpdateView
 
 from audit.models import AuditLog
@@ -128,6 +129,25 @@ class StudentUpdateView(LoginRequiredMixin, UpdateView):
                 student=self.object,
             )
         return redirect("cases:student_detail", pk=self.object.pk)
+
+
+class FamilyOrderResetView(LoginRequiredMixin, View):
+    """Hand a family's order back to the default rule."""
+
+    def post(self, request, pk):
+        student = get_object_or_404(Student, pk=pk)
+        with transaction.atomic():
+            student.family_order_by_hand = False
+            student.save(update_fields=["family_order_by_hand", "updated_at"])
+            apply_default_order(student)
+            record(
+                request.user,
+                AuditLog.Action.UPDATE,
+                target="student",
+                detail="family order reset",
+                student=student,
+            )
+        return redirect("cases:student_detail", pk=student.pk)
 
 
 class ChildMixin(LoginRequiredMixin):

@@ -10,6 +10,11 @@ urlpatterns = [
     path("students/<int:pk>/", views.StudentDetailView.as_view(), name="student_detail"),
     path("students/<int:pk>/edit/", views.StudentUpdateView.as_view(), name="student_edit"),
     path(
+        "students/<int:pk>/family-order/reset/",
+        views.FamilyOrderResetView.as_view(),
+        name="family_order_reset",
+    ),
+    path(
         "students/<int:student_pk>/<str:kind>/new/",
         views.ChildCreateView.as_view(),
         name="child_add",

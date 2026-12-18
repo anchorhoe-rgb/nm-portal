@@ -561,3 +561,46 @@ def test_hand_order_is_kept_when_a_person_is_added_and_they_go_last(signed_in):
 
     assert _names_in_order(student) == ["YOUNGER", "OLDER", "FATHER"]
     assert Person.objects.get(name_en="FATHER").sort_order == 3
+
+
+def _reset_url(student):
+    return reverse("cases:family_order_reset", args=[student.pk])
+
+
+def test_reset_returns_the_family_to_automatic_order_and_logs_it(signed_in):
+    student, older, _ = _family_by_hand(signed_in)
+
+    response = signed_in.post(_reset_url(student))
+
+    assert response.status_code == 302
+    assert response["Location"] == detail(student)
+    student.refresh_from_db()
+    assert student.family_order_by_hand is False
+    assert _names_in_order(student) == ["OLDER", "YOUNGER"]
+    log = AuditLog.objects.filter(student=student, action="update", target="student").last()
+    assert log.detail == "family order reset"
+
+    # Automatic again: a later birth date edit re-sorts the family.
+    signed_in.post(
+        child_url("child_edit", student, "person", older),
+        {"role": "sibling", "name_en": "OLDER", "birth_date": "2009-01-01", "sort_order": 1},
+    )
+    assert _names_in_order(student) == ["YOUNGER", "OLDER"]
+
+
+def test_reset_needs_a_post_and_a_signed_in_user(signed_in, client):
+    student, _, _ = _family_by_hand(signed_in)
+
+    assert signed_in.get(_reset_url(student)).status_code == 405
+    signed_in.logout()
+    assert client.post(_reset_url(student)).status_code == 302
+    student.refresh_from_db()
+    assert student.family_order_by_hand is True
+
+
+def test_reset_button_shows_only_for_a_family_ordered_by_hand(signed_in):
+    plain = make_student("Plain Student")
+    by_hand, _, _ = _family_by_hand(signed_in)
+
+    assert _reset_url(plain).encode() not in signed_in.get(detail(plain)).content
+    assert _reset_url(by_hand).encode() in signed_in.get(detail(by_hand)).content

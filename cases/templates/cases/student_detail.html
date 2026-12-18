@@ -35,6 +35,13 @@
     </tbody>
   </table>
   <p><a class="button" href="{% url 'cases:child_add' student.pk 'person' %}">Add person</a></p>
+  {% if student.family_order_by_hand %}
+    <form method="post" action="{% url 'cases:family_order_reset' student.pk %}">
+      {% csrf_token %}
+      <p class="muted">The family order was set by hand, so it no longer changes on its own.</p>
+      <button type="submit">Return to automatic order</button>
+    </form>
+  {% endif %}
 
   <h2>History</h2>
   <table>
