@@ -1,21 +1,22 @@
 # Template test result
 
 Date: 2026-12-18
-Status: provisional, tax certificate not yet tested
+Status: final for these three templates
 
-Two real templates were filled by replacing text inside the file's XML and
+Three real templates were filled by replacing text inside the file's XML and
 converted to PDF with LibreOffice 26.8 in the project's Docker image. Five
-values were replaced in each file. The PDFs were compared with the PDFs staff
+values were replaced in each file. The tax certificate was added the same day,
+once the school's template arrived. The PDFs were compared with the PDFs staff
 made by hand from the same templates.
 
 | Check | Personal record (Word) | Graduation certificate (Excel) | Tax certificate (Excel) |
 |---|---|---|---|
-| All replacements found | Yes, 5 of 5 | Yes, 5 of 5 | Not tested |
-| Opens in Office without repair | Yes, by automation (2 pages) | Yes, by automation (1 sheet, 1 shape) | Not tested |
-| Page count matches | Yes, 2 | Yes, 1 | Not tested |
-| Drawn shapes present | None in this file | Yes, the seal circle and its text | Not tested |
-| Japanese font correct | Readable, no empty boxes, but Gothic where the original is Mincho | Yes | Not tested |
-| Layout acceptable | Close; see findings 4 and 5 | Close; see finding 6 | Not tested |
+| All replacements found | Yes, 5 of 5 | Yes, 5 of 5 | Yes, 5 of 5 (one appears twice) |
+| Opens in Office without repair | Yes, by automation (2 pages) | Yes, by automation (1 sheet, 1 shape) | Yes, by automation (1 sheet, 1 shape) |
+| Page count matches | Yes, 2 | Yes, 1 | Yes, 1 |
+| Drawn shapes present | None in this file | Yes, the seal circle and its text | Yes, the seal circle, with its text replaced |
+| Japanese font correct | Readable, no empty boxes, but Gothic where the original is Mincho | Yes | Yes |
+| Layout acceptable | Close; see findings 4 and 5 | Close; see finding 6 | Close; see findings 6 and 10 |
 
 "By automation" means Word and Excel opened the filled files through a script
 with no error. Nobody has opened them by hand yet.
@@ -37,20 +38,30 @@ with no error. Nobody has opened them by hand yet.
    where the hand-made PDF uses Mincho.
 5. Word, after the font fix: the second page starts lower on the sheet than
    in the hand-made PDF, and table rows are slightly taller.
-6. Excel: the text inside the seal circle wraps onto three lines instead of
-   two and is not bold. The circle itself is the right size and place.
+6. Excel: the text inside the seal circle is not bold, and on the graduation
+   certificate it wraps onto three lines instead of two. The circle itself is
+   in the right place on both sheets.
 7. The Excel file carries phonetic guide text for Japanese words. Replacing a
    Japanese phrase leaves its old phonetic guide behind. It does not print,
    but it is stale data inside the file.
-8. Number and date cells in Excel were not tested. They are stored as numbers,
-   not text, and need a different method.
+8. One amount on the tax certificate was replaced as text inside the sheet's
+   XML. It worked and Excel reads the new number, but only because the old
+   amount was a long, distinctive digit string. A short number could match a
+   cell reference and corrupt the file, so number and date cells still need a
+   method that addresses the cell. Date cells were not tested.
 9. The hand-made graduation PDF came from a slightly later edit of the
    template (two wordings differ), so it was compared for layout only.
+10. Tax certificate: the table's outer border prints thinner than in the
+    hand-made PDF, the table is slightly narrower, and the seal circle is a
+    little taller, which moves the body down by about half a line.
+11. On the tax certificate, filling changed three parts (the sheet, the shared
+    text and the drawing that holds the seal text). All other parts are byte
+    for byte the same.
 
 ## Decisions
 
-Confirmed by the owner on 2026-12-18. Both stay provisional for the tax
-certificate until that template is tested:
+Confirmed by the owner on 2026-12-18, before the tax certificate was tested.
+That test found nothing that changes them:
 
 - Template-filling method: replace text inside the file's XML. It kept every
   shape and setting and both files open in Office.
@@ -64,6 +75,5 @@ certificate until that template is tested:
   - Decide how number and date cells in Excel are filled, and test it.
   - Remove or rewrite phonetic guide text when a Japanese phrase is replaced.
   - Find why Japanese text in the Word file falls to Gothic, and fix the
-    second-page position and the seal text wrapping.
-  - Repeat this test on the tax certificate Excel template once the school
-    supplies it.
+    second-page position, the seal text weight and wrapping, and the table
+    border weight.
