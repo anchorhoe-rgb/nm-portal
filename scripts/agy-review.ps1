@@ -69,7 +69,7 @@ function Test-Forbidden([string]$Path) {
 }
 
 function Invoke-Git {
-    $out = @(& git -c core.quotepath=off @args)
+    $out = @(& git -c core.quotepath=off -c color.ui=false @args)
     if ($LASTEXITCODE -ne 0) { Stop-Review "git $($args[0]) failed." }
     return $out
 }
@@ -83,9 +83,6 @@ if (-not (Test-Path $agy)) { Stop-Review 'the Antigravity CLI (agy) was not foun
 $root = & git rev-parse --show-toplevel
 if ($LASTEXITCODE -ne 0 -or -not $root) { Stop-Review 'not inside a git repository.' }
 Set-Location $root
-
-$instructions = Join-Path $root 'scripts\agy-review-instructions.md'
-if (-not (Test-Path $instructions)) { Stop-Review 'scripts\agy-review-instructions.md is missing.' }
 
 $branch = & git branch --show-current
 
@@ -122,7 +119,7 @@ if ($changed.Count -eq 0) { Stop-Review "nothing to review for scope '$kind'." }
 # The paths are counted, not printed: a file name can itself be personal data.
 # Every scope checks the index too: a staged file shows up in git status.
 $indexed = @(Invoke-Git ls-files --cached)
-$forbidden = @(@($changed) + @($files) + @($indexed) + @($untracked) | Where-Object { Test-Forbidden $_ })
+$forbidden = @(@($changed) + @($files) + @($indexed) + @($untracked) | Select-Object -Unique | Where-Object { Test-Forbidden $_ })
 if ($forbidden.Count -gt 0) {
     Stop-Review "$($forbidden.Count) path(s) under private\, .env or db.sqlite3 are tracked, staged, changed or not ignored. Nothing was sent. Fix that first."
 }
@@ -162,11 +159,12 @@ try {
     }
     $context | Set-Content -Path (Join-Path $meta 'context.txt') -Encoding UTF8
 
-    # Use the instructions from the snapshot under review when it has them, and
-    # say so when the change itself edits them: it is then judged by its own rules.
+    # The instructions come from the snapshot under review, never from the
+    # working folder. Say so when the change itself edits them: it is then
+    # judged by its own rules.
     $snapshot = Join-Path $work 'scripts\agy-review-instructions.md'
-    if (Test-Path $snapshot) { $instructions = $snapshot }
-    Copy-Item $instructions (Join-Path $meta 'instructions.md')
+    if (-not (Test-Path $snapshot)) { Stop-Review 'the change under review has no scripts\agy-review-instructions.md.' }
+    Copy-Item $snapshot (Join-Path $meta 'instructions.md')
     if ($changed -contains 'scripts/agy-review-instructions.md') {
         Write-Output 'agy-review: note - this change edits the review instructions, and the edited version was used for this review.'
     }

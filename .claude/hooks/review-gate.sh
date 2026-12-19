@@ -40,10 +40,15 @@ set -u
 # and "approve" work on the repository the caller is standing in.
 if [ "${1:-check}" = check ]; then
   root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}"
+  cd "$root" 2>/dev/null || exit 0
 else
   root="$(git rev-parse --show-toplevel 2>/dev/null)" || root="${CLAUDE_PROJECT_DIR:-}"
+  # Outside a repository there is no staged change to fingerprint or approve.
+  if [ -z "$root" ] || ! cd "$root" 2>/dev/null || ! git rev-parse --git-dir >/dev/null 2>&1; then
+    echo "Review gate: not inside a git repository." >&2
+    exit 1
+  fi
 fi
-cd "$root" 2>/dev/null || exit 0
 marker=".claude/review-approved"
 
 staged_id() {
