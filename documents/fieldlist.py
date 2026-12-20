@@ -21,7 +21,7 @@ record; without a source its rows are typed.
 
 import datetime
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from . import paths
 
@@ -31,6 +31,12 @@ CONVERSIONS = ("name", "national_id")
 SYSTEM_FIELDS = {"translator_name": "text", "translator_name_kana": "text"}
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+# A date as typed.
+_DATE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+# A whole number as typed: digits, with commas only between groups of three.
+_WHOLE = r"-?(\d+|\d{1,3}(,\d{3})+)"
+# A decimal as typed: a whole number with an optional point, or ".5".
+_DECIMAL = _WHOLE + r"(\.\d*)?|-?\.\d+"
 _FIELD_KEYS = {"name", "label", "type", "required", "source", "convert"}
 _GROUP_KEYS = {"name", "label", "repeat", "min", "max", "source", "fields"}
 
@@ -162,3 +168,123 @@ def validate_field_list(field_list, core_fields=()):
         if not isinstance(core, str) or core not in seen:
             errors.append(f"Core field '{core}' is missing.")
     return errors
+
+
+def parse_value(type_, value):
+    """Turn one typed value into what is stored as JSON.
+
+    Text is stored as text, a date as "YYYY-MM-DD", a whole number as a
+    number and a decimal as text, so no precision is lost. Nothing typed is
+    stored as "" for text and null for the rest. Raises ValueError."""
+    if isinstance(value, str):
+        value = value.strip()
+    if value is None or value == "":
+        return "" if type_ == "text" else None
+    if type_ == "text":
+        if not isinstance(value, str):
+            raise ValueError("Enter text.")
+        return value
+    if type_ == "date":
+        # A datetime is also a date in Python, but it would be stored with its
+        # time part and could not be read back, so it is refused.
+        if isinstance(value, datetime.datetime):
+            raise ValueError("Enter a date as YYYY-MM-DD.")
+        if isinstance(value, datetime.date):
+            return value.isoformat()
+        # Only YYYY-MM-DD: fromisoformat alone also takes "20110820" and week dates.
+        if not isinstance(value, str) or not re.fullmatch(_DATE, value):
+            raise ValueError("Enter a date as YYYY-MM-DD.")
+        try:
+            return datetime.date.fromisoformat(value).isoformat()
+        except ValueError:
+            raise ValueError("Enter a date as YYYY-MM-DD.") from None
+    if isinstance(value, (bool, float)):
+        raise ValueError("Enter a number.")
+    # Only plain digits count as a number. A comma is taken out only where it
+    # groups thousands, so "12,5" is refused and never read as 125, and an
+    # exponent such as "1e3" is refused and never read as 1000.
+    text = str(value)
+    if type_ == "integer":
+        if not re.fullmatch(_WHOLE, text):
+            raise ValueError("Enter a whole number.")
+        return int(text.replace(",", ""))
+    if not re.fullmatch(_DECIMAL, text):
+        raise ValueError("Enter a number.")
+    return format(Decimal(text.replace(",", "")), "f")
+
+
+def to_native(type_, stored):
+    """The Python value for a stored value: a date or Decimal where it applies."""
+    if stored is None or stored == "":
+        return stored
+    if type_ == "date":
+        return datetime.date.fromisoformat(stored)
+    if type_ == "decimal":
+        return Decimal(stored)
+    return stored
+
+
+def parse_values(field_list, raw):
+    """Check typed values against a field list.
+
+    Returns (clean, errors). `clean` is what to store; `errors` maps a field
+    key such as "issue_date" or "years.2.income" to a message. An empty
+    required field is not an error here: it is a blocking check, so a
+    half-entered document can still be saved."""
+    if not isinstance(raw, dict):
+        return {}, {"": "Values must be an object."}
+    clean, errors, typed_names = {}, {}, set()
+    for field in field_list:
+        name = field["name"]
+        if not is_typed(field):
+            continue
+        typed_names.add(name)
+        if not is_group(field):
+            try:
+                clean[name] = parse_value(field["type"], raw.get(name))
+            except ValueError as error:
+                errors[name] = str(error)
+            continue
+        rows = raw.get(name, [])
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            errors[name] = "Must be a list of rows."
+            continue
+        if not field["min"] <= len(rows) <= field["max"]:
+            errors[name] = f"Needs between {field['min']} and {field['max']} rows."
+        inner_names = {inner["name"] for inner in field["fields"]}
+        clean[name] = []
+        for number, row in enumerate(rows, start=1):
+            clean_row = {}
+            for extra in sorted(set(row) - inner_names):
+                errors[f"{name}.{number}.{extra}"] = "This is not a field of this group."
+            for inner in field["fields"]:
+                try:
+                    clean_row[inner["name"]] = parse_value(inner["type"], row.get(inner["name"]))
+                except ValueError as error:
+                    errors[f"{name}.{number}.{inner['name']}"] = str(error)
+            clean[name].append(clean_row)
+    for key in raw:
+        if key not in typed_names:
+            errors[key] = "This is not a typed field of this document."
+    return clean, errors
+
+
+def missing_required(field_list, scalars, groups):
+    """Keys of required fields that have no value, for example
+    ["issue_date", "years.2.income"]. `scalars` and `groups` are the values
+    about to be printed."""
+    missing = []
+    for field in field_list:
+        name = field["name"]
+        if not is_group(field):
+            if field["required"] and scalars.get(name) in (None, ""):
+                missing.append(name)
+            continue
+        rows = groups.get(name, [])
+        if len(rows) < field["min"]:
+            missing.append(name)
+        for number, row in enumerate(rows, start=1):
+            for inner in field["fields"]:
+                if inner["required"] and row.get(inner["name"]) in (None, ""):
+                    missing.append(f"{name}.{number}.{inner['name']}")
+    return missing
