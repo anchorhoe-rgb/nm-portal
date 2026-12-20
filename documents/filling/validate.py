@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 
 from .excel import number_placeholder
+from .inspect import blockers
 from .package import NotOffice, kind_of, read_package
 from .placeholders import SHARED_STRING
 from .scan import (
@@ -62,7 +63,10 @@ def validate_template(source, filename, field_list):
     file object, named `filename`).
 
     The rules about what the fillers can fill are the engine's own, so a
-    template accepted here is not refused for its structure later."""
+    template accepted here is not refused for its structure later. Content
+    the engine never reads (tracked changes, comments, notes, inline strings)
+    is refused here as prepare_template refuses it: Word or Excel may have
+    saved the file again since it was prepared."""
     report = TemplateReport()
     try:
         kind = kind_of(filename)
@@ -75,7 +79,8 @@ def validate_template(source, filename, field_list):
     try:
         scanned = scan(kind, parts)
         errors = (
-            scanned.broken
+            blockers(parts)
+            + scanned.broken
             + structure_problems(kind, parts, scanned)
             + _field_problems(scanned, values)
             + formatter_problems(scanned, values)

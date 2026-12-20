@@ -29,7 +29,7 @@ import re
 import tempfile
 from xml.sax.saxutils import escape
 
-from .inspect import FORMULA, WORD_CELL, blockers, sha256_of, shown, word_rows
+from .inspect import FORMULA, WORD_CELL, WORD_TABLE, blockers, sha256_of, shown, word_rows
 from .package import kind_of, read_package, write_package
 from .placeholders import DRAWING_TEXT, SHARED_STRING, WORD_TEXT, find
 from .scan import REQUIRED_PART, SHARED_STRINGS_PART
@@ -158,6 +158,10 @@ def _text_edit(pattern, tag, xml, operation):
 
 
 def _word_edits(xml, operations):
+    by_row = any(operation["op"] != "set_text" for operation in operations)
+    if by_row and any(table.group(0).count("<w:tbl>") > 1 for table in WORD_TABLE.finditer(xml)):
+        # A row of the outer table cannot be told from a row of the inner one.
+        raise RecipeError("Rows cannot be changed in a part that has a table inside a table.")
     rows = {(table, row): (start, end) for table, row, start, end in word_rows(xml)}
     edits = []
     for operation in operations:

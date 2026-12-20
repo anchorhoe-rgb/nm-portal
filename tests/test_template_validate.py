@@ -3,6 +3,7 @@ import pytest
 from documents.filling.validate import validate_template
 
 from .office import FIELDS, make_docx, make_xlsx, para, row, table
+from .test_inspect import BLOCKED_EXCEL, BLOCKED_WORD
 
 GOOD = (
     para("{{applicant_name}} {{birth_date|year}} {{issue_date|jp_date}} {{translator_name}}")
@@ -106,3 +107,25 @@ def test_a_problem_is_reported_once_however_often_it_appears(tmp_path):
     report = validate_template(src, "t.docx", FIELDS)
 
     assert report.errors == ["{{shoe_size}} names a field that is not in the field list."]
+
+
+@pytest.mark.parametrize("name, content, expected", BLOCKED_WORD)
+def test_word_content_the_engine_never_reads_is_refused(tmp_path, name, content, expected):
+    body = para("{{applicant_name}}")
+    extra = {name: content.replace("<w:body>", "<w:body>" + body)}
+    src = make_docx(tmp_path / "t.docx", body, extra=extra)
+
+    report = validate_template(src, "t.docx", FIELDS)
+
+    assert not report.ok
+    assert [error for error in report.errors if expected in error]
+
+
+@pytest.mark.parametrize("name, content, expected", BLOCKED_EXCEL)
+def test_excel_content_the_engine_never_reads_is_refused(tmp_path, name, content, expected):
+    src = make_xlsx(tmp_path / "t.xlsx", ["{{applicant_name}}"], {"A1": 0}, extra={name: content})
+
+    report = validate_template(src, "t.xlsx", FIELDS)
+
+    assert not report.ok
+    assert [error for error in report.errors if expected in error]

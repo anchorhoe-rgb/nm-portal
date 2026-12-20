@@ -548,3 +548,23 @@ def test_a_file_that_cannot_be_scanned_is_not_written(tmp_path):
         call_command("prepare_template", str(src), str(recipe_path), str(out))
 
     assert sorted(path.name for path in tmp_path.iterdir()) == ["in.docx", "recipe.json"]
+
+
+def test_rows_are_not_changed_in_a_part_with_a_table_inside_a_table(tmp_path):
+    inner = "<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"
+    outer = f"<w:tbl><w:tr><w:tc>{inner}<w:p/></w:tc></w:tr><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"
+    src = make_docx(tmp_path / "in.docx", para("OLD NAME") + outer)
+    out = tmp_path / "out.docx"
+
+    for operation in (
+        {"op": "delete_rows", "part": "word/document.xml", "table": 0, "rows": [0]},
+        {"op": "insert_cell_text", "part": "word/document.xml", "table": 0, "row": 0, "cell": 0,
+         "text": "{{applicant_name}}"},
+    ):
+        with pytest.raises(RecipeError, match="a table inside a table"):
+            prepare(src, word_recipe(src, [operation]), out)
+    assert not out.exists()
+
+    text_only = {"op": "set_text", "part": "word/document.xml", "index": 0, "text": "{{applicant_name}}"}
+    prepare(src, word_recipe(src, [text_only]), out)
+    assert out.exists()

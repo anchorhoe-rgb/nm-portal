@@ -216,3 +216,18 @@ def test_a_template_cannot_be_deleted_in_the_admin(client, variant, tmp_path):
     assert b"delete_selected" not in client.get(changelist).content
     assert bulk.status_code != 500
     assert Template.objects.filter(pk=template.pk).exists()
+
+
+def test_an_upload_with_comments_or_tracked_changes_is_refused(variant, tmp_path):
+    # Word may have saved the file again after it was prepared.
+    from .office import make_docx
+
+    for name, content in [
+        ("word/comments.xml", "<w:comments/>"),
+        ("word/header1.xml", "<w:hdr><w:p><w:r><w:delText>old</w:delText></w:r></w:p></w:hdr>"),
+    ]:
+        path = make_docx(tmp_path / "in.docx", para("{{applicant_name}}"), extra={name: content})
+        template = Template(variant=variant, file=SimpleUploadedFile("in.docx", path.read_bytes()))
+
+        with pytest.raises(ValidationError):
+            template.clean()
