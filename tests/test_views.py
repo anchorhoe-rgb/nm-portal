@@ -608,7 +608,11 @@ def test_reset_button_shows_only_for_a_family_ordered_by_hand(signed_in):
 
 # --- documents ---
 
-from .factories import make_case, personal_record  # noqa: E402
+from documents import workflow  # noqa: E402
+from documents.models import GeneratedFile  # noqa: E402
+
+from .factories import add_template, make_case, personal_record, translator  # noqa: E402
+from .office import para  # noqa: E402
 
 
 def test_an_application_that_has_documents_cannot_be_deleted(signed_in):
@@ -637,3 +641,74 @@ def test_an_application_with_no_documents_can_be_deleted(signed_in):
     assert response.status_code == 302
     assert not Application.objects.filter(pk=application.pk).exists()
     assert AuditLog.objects.filter(action="delete", target="application").count() == 1
+
+
+KEEPS_ITS_SCHOOL = (
+    "An application that has documents keeps its school. "
+    "Add a new application for the other school."
+)
+
+
+def _approved_form_with_a_file(tmp_path):
+    """An approved personal record with one generated file."""
+    document = personal_record(make_case())
+    template = add_template(document.variant, tmp_path, para("{{applicant_name}}"))
+    workflow.approve(document, translator())
+    generated = GeneratedFile.objects.create(
+        document=document, template=template, office_file="x.docx"
+    )
+    return document, generated
+
+
+def test_the_school_of_an_application_that_has_documents_cannot_be_changed(signed_in, tmp_path):
+    document, generated = _approved_form_with_a_file(tmp_path)
+    application = document.application
+    school = application.school
+    other = School.objects.create(name="Test Other School")
+    AuditLog.objects.all().delete()
+
+    response = signed_in.post(
+        child_url("child_edit", document.student, "application", application),
+        {"school": other.pk, "status": "preparing"},
+    )
+
+    assert response.status_code == 200
+    assert response.context["form"].errors == {"school": [KEEPS_ITS_SCHOOL]}
+    application.refresh_from_db()
+    document.refresh_from_db()
+    generated.refresh_from_db()
+    assert application.school == school
+    assert (document.status, generated.out_of_date) == ("approved", False)
+    assert not AuditLog.objects.filter(action="update").exists()
+
+
+def test_an_application_that_has_documents_can_still_be_edited(signed_in, tmp_path):
+    document, generated = _approved_form_with_a_file(tmp_path)
+    application = document.application
+
+    response = signed_in.post(
+        child_url("child_edit", document.student, "application", application),
+        {"school": application.school.pk, "status": "submitted"},
+    )
+
+    assert response.status_code == 302
+    application.refresh_from_db()
+    document.refresh_from_db()
+    generated.refresh_from_db()
+    assert application.status == "submitted"
+    assert (document.status, generated.out_of_date) == ("approved", False)
+
+
+def test_the_school_of_an_application_with_no_documents_can_be_changed(signed_in):
+    student = make_case()
+    application = student.applications.first()
+    other = School.objects.create(name="Test Other School")
+
+    response = signed_in.post(
+        child_url("child_edit", student, "application", application),
+        {"school": other.pk, "status": "preparing"},
+    )
+
+    assert response.status_code == 302
+    application.refresh_from_db()
+    assert application.school == other
