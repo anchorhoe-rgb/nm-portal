@@ -40,6 +40,7 @@ INSTALLED_APPS = [
     "accounts",
     "cases",
     "audit",
+    "documents",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
@@ -123,3 +124,10 @@ SOCIALACCOUNT_PROVIDERS = {
         "AUTH_PARAMS": {"hd": WORKSPACE_DOMAIN, "prompt": "select_account"},
     }
 }
+
+# Scans, templates and generated files. They are never served by URL: every
+# file goes through a signed-in view that writes an audit row. Supabase
+# Storage replaces this folder in Plan 4.
+MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT") or BASE_DIR / "private" / "media")
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+SOFFICE_BINARY = os.environ.get("SOFFICE_BINARY", "soffice")
