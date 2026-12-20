@@ -6,6 +6,9 @@ from django.utils import timezone
 from .models import Document
 
 
+NOT_ENTERED = "Only an entered document can be approved."
+
+
 class WorkflowError(Exception):
     pass
 
@@ -48,7 +51,7 @@ def approve(document, user):
     with transaction.atomic():
         lock(document)
         if document.status != Document.Status.ENTERED:
-            raise WorkflowError("Only an entered document can be approved.")
+            raise WorkflowError(NOT_ENTERED)
         document.status = Document.Status.APPROVED
         document.approved_by = user
         document.approved_at = timezone.now()

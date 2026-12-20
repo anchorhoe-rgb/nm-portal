@@ -1,3 +1,4 @@
+import datetime
 import re
 from pathlib import Path
 
@@ -5,6 +6,7 @@ import pytest
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import connection
+from django.db.models.fields.files import FieldFile
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -253,6 +255,28 @@ def test_a_form_started_twice_at_the_same_moment_is_a_form_error(as_staff, stude
     assert not AuditLog.objects.filter(action="create").exists()
 
 
+def start_queries(client, student):
+    with CaptureQueriesContext(connection) as queries:
+        response = client.get(start_url(student))
+    assert response.status_code == 200
+    return len(queries), response.content
+
+
+def test_the_start_page_names_each_school_and_asks_no_more_for_more_applications(as_staff, student):
+    start_queries(as_staff, student)  # the first request of a session does a little more
+    one, content = start_queries(as_staff, student)
+    assert b">Edo Cultural Center</option>" in content
+    for number in range(1, 5):
+        Application.objects.create(
+            student=student, school=School.objects.create(name=f"Made-up School {number}")
+        )
+
+    five, content = start_queries(as_staff, student)
+
+    assert five == one
+    assert b">Made-up School 4</option>" in content
+
+
 def test_the_start_page_of_a_student_that_does_not_exist_is_not_found(as_staff):
     assert as_staff.get(reverse("documents:start_school_form", args=[987654])).status_code == 404
 
@@ -414,6 +438,27 @@ def test_a_record_change_after_the_screen_was_opened_refuses_the_approval(as_tra
     assert document.status == "approved"
 
 
+def test_approving_a_document_someone_else_approved_says_the_real_reason(as_translator, student):
+    document = personal_record(student)
+    seen = seen_on_page(as_translator, document)
+    # The facts change, and a second translator reviews and approves them.
+    student.people.filter(role="self").update(address="2 Other Street, Test Township")
+    other = User.objects.create(
+        email="translator.two@school.test", role="translator", printed_name="TEST TRANSLATOR TWO"
+    )
+    workflow.approve(document, other)
+
+    response = as_translator.post(
+        reverse("documents:approve", args=[document.pk]), {"seen": seen}, follow=True
+    )
+
+    document.refresh_from_db()
+    assert (document.status, document.approved_by) == ("approved", other)
+    assert b"Only an entered document can be approved." in response.content
+    assert CHANGED_SINCE_OPENED not in response.content
+    assert not AuditLog.objects.filter(action="approve").exists()
+
+
 def test_an_approval_that_does_not_say_what_was_seen_is_refused(as_translator, student):
     document = personal_record(student)
     url = reverse("documents:approve", args=[document.pk])
@@ -517,6 +562,18 @@ def test_the_approval_queue_is_for_translators_and_lists_entered_documents(clien
     client.force_login(staff())
     assert client.get(reverse("documents:approval_queue")).status_code == 403
     assert b">Approvals</a>" not in client.get(reverse("cases:student_list")).content
+
+
+def test_the_approval_queue_is_ordered_by_last_change_then_by_number(as_translator):
+    first, second, third = (personal_record(make_case()) for _ in range(3))
+    same_moment = second.updated_at
+    Document.objects.filter(pk__in=[first.pk, second.pk]).update(updated_at=same_moment)
+    Document.objects.filter(pk=third.pk).update(updated_at=same_moment - datetime.timedelta(hours=1))
+
+    response = as_translator.get(reverse("documents:approval_queue"))
+
+    assert list(response.context["documents"]) == [third, first, second]
+    assert response.context["documents"].query.order_by == ("updated_at", "id")
 
 
 def test_a_document_that_is_gone_is_not_found(as_translator, student, tmp_path, monkeypatch):
@@ -651,6 +708,7 @@ def test_the_download_is_an_attachment_named_after_the_document(as_staff, studen
     assert b"".join(made_pdf.streaming_content) == b"%PDF-1.7 fake"
     for response in (office, made_pdf):
         assert response["X-Content-Type-Options"] == "nosniff"
+        assert response["Cache-Control"] == "private, no-store"
     rows = AuditLog.objects.order_by("id").values_list("action", "target", "detail", "document", "student")
     assert list(rows) == [
         ("view", "generated_file", "office", document.pk, student.pk),
@@ -688,4 +746,57 @@ def test_downloads_that_are_refused_write_no_audit_row(as_staff, student, tmp_pa
     no_file = as_staff.get(reverse("documents:download", args=[generated.pk, "office"]))
 
     assert [r.status_code for r in (no_pdf, no_kind, no_row, posted, no_file)] == [404, 404, 404, 405, 404]
+    assert not AuditLog.objects.exists()
+
+
+def generated_file(client, student, tmp_path):
+    """A current generated file, with the audit log emptied again."""
+    document = approved_with_template(student, tmp_path)
+    client.post(reverse("documents:generate", args=[document.pk]))
+    AuditLog.objects.all().delete()
+    return document.generated_files.get()
+
+
+def test_a_download_is_never_kept_by_a_browser_or_a_proxy(as_staff, student, tmp_path):
+    generated = generated_file(as_staff, student, tmp_path)
+
+    response = as_staff.get(reverse("documents:download", args=[generated.pk, "office"]))
+
+    assert response.status_code == 200
+    assert response["Cache-Control"] == "private, no-store"
+    response.close()
+
+
+def test_a_file_that_goes_missing_as_it_is_opened_is_not_found_and_not_logged(
+    as_staff, student, tmp_path, monkeypatch
+):
+    generated = generated_file(as_staff, student, tmp_path)
+
+    def gone(self, mode="rb"):
+        raise FileNotFoundError("made up: removed a moment ago")
+
+    monkeypatch.setattr(FieldFile, "open", gone)
+
+    response = as_staff.get(reverse("documents:download", args=[generated.pk, "office"]))
+
+    assert response.status_code == 404
+    assert not AuditLog.objects.exists()
+
+
+def test_the_file_is_closed_when_the_audit_row_of_a_download_fails(as_staff, student, tmp_path, monkeypatch):
+    generated = generated_file(as_staff, student, tmp_path)
+    opened = []
+    really_open = FieldFile.open
+
+    def open_and_remember(self, mode="rb"):
+        opened.append(really_open(self, mode))
+        return opened[-1]
+
+    monkeypatch.setattr(FieldFile, "open", open_and_remember)
+    monkeypatch.setattr("documents.views.record", failing_record)
+
+    with pytest.raises(RuntimeError):
+        as_staff.get(reverse("documents:download", args=[generated.pk, "office"]))
+
+    assert len(opened) == 1 and opened[0].closed
     assert not AuditLog.objects.exists()

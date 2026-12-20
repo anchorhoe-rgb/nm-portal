@@ -116,6 +116,28 @@ def test_properties_that_name_people_are_blanked_in_word(tmp_path):
     assert "OLD" not in core + app
 
 
+def test_properties_libreoffice_copies_into_a_pdf_are_blanked(tmp_path):
+    core = (
+        "<cp:coreProperties><dc:title>OLD TITLE</dc:title><dc:subject>OLD SUBJECT</dc:subject>"
+        "<dc:creator>OLD AUTHOR</dc:creator><cp:keywords>OLD KEYWORD</cp:keywords>"
+        '<dc:description xml:space="preserve">OLD COMMENT</dc:description>'
+        "<cp:category>OLD CATEGORY</cp:category><cp:revision>7</cp:revision></cp:coreProperties>"
+    )
+    word = make_docx(tmp_path / "in.docx", BODY, extra={"docProps/core.xml": core})
+    excel = make_xlsx(tmp_path / "in.xlsx", ["Label"], {"A1": 0}, extra={"docProps/core.xml": core})
+
+    prepare(word, word_recipe(word, []), tmp_path / "out.docx")
+    prepare(excel, word_recipe(excel, []), tmp_path / "out.xlsx")
+
+    for out in ("out.docx", "out.xlsx"):
+        assert text_of(tmp_path / out, "docProps/core.xml") == (
+            "<cp:coreProperties><dc:title></dc:title><dc:subject></dc:subject>"
+            "<dc:creator></dc:creator><cp:keywords></cp:keywords>"
+            '<dc:description xml:space="preserve"></dc:description>'
+            "<cp:category></cp:category><cp:revision>7</cp:revision></cp:coreProperties>"
+        )
+
+
 def test_properties_and_the_saved_path_are_removed_in_excel(tmp_path):
     src = make_xlsx(
         tmp_path / "in.xlsx", ["Label"], {"A1": 0},

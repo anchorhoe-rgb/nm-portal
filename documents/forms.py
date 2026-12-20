@@ -5,10 +5,19 @@ from .models import Document, DocumentType, Variant
 ALREADY_STARTED = "This application already has this form."
 
 
+class ApplicationChoiceField(forms.ModelChoiceField):
+    """An application is shown as its school. The page already says whose
+    it is, and the school is read with the application, so listing the
+    choices asks nothing more of the database for each one."""
+
+    def label_from_instance(self, application):
+        return application.school.name
+
+
 class SchoolFormStartForm(forms.Form):
     """Pick which school form to prepare, and for which application."""
 
-    application = forms.ModelChoiceField(queryset=None)
+    application = ApplicationChoiceField(queryset=None)
     variant = forms.ModelChoiceField(queryset=None, label="Form")
 
     def __init__(self, *args, student, **kwargs):

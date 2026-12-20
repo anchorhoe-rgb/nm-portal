@@ -178,6 +178,10 @@ class ApproveView(DocumentActionView):
         # this document prints waits at the same lock.
         workflow.lock(document)
         fresh = for_review().get(pk=document.pk)
+        if fresh.status != Document.Status.ENTERED:
+            # Said first: to someone pressing Approve on a document that is
+            # already approved, "it changed" would not be the reason.
+            raise workflow.WorkflowError(workflow.NOT_ENTERED)
         results, readable = examine(fresh)
         if not readable:
             raise workflow.WorkflowError(results[0].message)
@@ -248,18 +252,31 @@ class DownloadView(LoginRequiredMixin, View):
         if generated.out_of_date or not stored:
             raise Http404("No such file")
         suffix = PurePath(stored.name).suffix.lower()
-        if suffix not in suffixes or not stored.storage.exists(stored.name):
+        if suffix not in suffixes:
             raise Http404("No such file")
+        # Opened before the download is logged: a file that is not in
+        # storage is not found, and no row says it was handed out.
+        try:
+            opened = stored.open("rb")
+        except FileNotFoundError:
+            # The error names the place on disk, so it is not passed on.
+            raise Http404("No such file") from None
         document = generated.document
-        log(request, AuditLog.Action.VIEW, document, target="generated_file", detail=kind)
+        try:
+            log(request, AuditLog.Action.VIEW, document, target="generated_file", detail=kind)
+        except BaseException:
+            opened.close()
+            raise
         # The stored name can carry a random token, so the name staff get
         # is built here. Neither holds a person's name.
         response = FileResponse(
-            stored.open("rb"),
+            opened,
             as_attachment=True,
             filename=f"{document.document_type.code}-{document.pk}{suffix}",
         )
         response["X-Content-Type-Options"] = "nosniff"
+        # A generated file holds a person's details: no browser or proxy keeps it.
+        response["Cache-Control"] = "private, no-store"
         return response
 
 
@@ -277,5 +294,5 @@ class ApprovalQueueView(LoginRequiredMixin, UserPassesTestMixin, ListView):
             Document.objects.filter(status=Document.Status.ENTERED)
             .select_related("student", "document_type", "variant", "application__school")
             .prefetch_related("student__people")
-            .order_by("updated_at")
+            .order_by("updated_at", "id")
         )

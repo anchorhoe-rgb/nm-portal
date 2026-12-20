@@ -240,11 +240,10 @@ class ChildUpdateView(ChildFormMixin, UpdateView):
                         self.student.family_order_by_hand = True
                         self.student.save(update_fields=["family_order_by_hand", "updated_at"])
                 elif changed & {"birth_date", "role"} and not self.student.family_order_by_hand:
-                    apply_default_order(self.student)
+                    if apply_default_order(self.student):
+                        # The default family order moved someone.
+                        changed.add("sort_order")
             self.log(AuditLog.Action.UPDATE, ", ".join(form.changed_data))
-            if self.model is Person and changed & {"birth_date", "role"}:
-                # The default family order may have moved people.
-                changed.add("sort_order")
             self.changed(*changed)
         return redirect(self.get_success_url())
 

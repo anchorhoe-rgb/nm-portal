@@ -18,8 +18,9 @@ as inspect_template prints it, whatever order the operations are in:
      ]}
 
 Two things happen whatever the recipe says. The author, last editor, title,
-company and manager are blanked in the document properties, and the folder
-path Excel saved in the workbook is removed. And a file with content the
+subject, keywords, description, category, company and manager are blanked
+in the document properties, and the folder path Excel saved in the
+workbook is removed. And a file with content the
 filling engine never reads (tracked changes, comments, notes, inline
 strings) is refused, because a past student's data could stay in it unseen.
 """
@@ -37,9 +38,14 @@ from .scan import REQUIRED_PART, SHARED_STRINGS_PART
 _EMPTY_PARAGRAPH = re.compile(r"<w:p( [^>]*)?/>")
 _COUNT = re.compile(r' count="(\d+)"')
 _UNIQUE = re.compile(r' uniqueCount="(\d+)"')
-# Document properties that name a person or an organisation.
+# Document properties that name a person or an organisation, or that staff
+# typed about one. LibreOffice copies the title, subject, keywords and
+# description into a PDF.
 _PROPERTIES = {
-    "docProps/core.xml": ("dc:creator", "cp:lastModifiedBy", "dc:title"),
+    "docProps/core.xml": (
+        "dc:creator", "cp:lastModifiedBy", "dc:title",
+        "dc:subject", "cp:keywords", "dc:description", "cp:category",
+    ),
     "docProps/app.xml": ("Company", "Manager"),
 }
 # The folder the workbook was last saved in, which often holds a name.

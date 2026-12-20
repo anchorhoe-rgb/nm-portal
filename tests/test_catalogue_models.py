@@ -305,6 +305,23 @@ def test_saving_a_variant_without_changing_its_field_list_withdraws_nothing(clie
     assert not AuditLog.objects.filter(document=document).exists()
 
 
+def test_a_new_variant_is_created_in_the_admin_and_withdraws_nothing(client, school_form, tmp_path):
+    document, generated = approved_with_a_file(tmp_path, translator())
+
+    response = admin_client(client).post(
+        reverse("admin:documents_variant_add"),
+        {"document_type": school_form.pk, "name": "Made-up layout",
+         "school": School.objects.first().pk, "field_list": json.dumps(FIELDS)},
+    )
+
+    assert response.status_code == 302
+    assert Variant.objects.get(name="Made-up layout").field_list == FIELDS
+    document.refresh_from_db()
+    generated.refresh_from_db()
+    assert (document.status, generated.out_of_date) == ("approved", False)
+    assert not AuditLog.objects.filter(action="update").exists()
+
+
 def test_a_field_list_the_admin_refuses_withdraws_nothing(client, tmp_path):
     document, generated = approved_with_a_file(tmp_path, translator())
     client = admin_client(client)

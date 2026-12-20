@@ -170,3 +170,66 @@ def test_resetting_the_family_order_reopens_the_document(signed_in, approved):
     signed_in.post(reverse("cases:family_order_reset", args=[approved.student.pk]))
 
     assert state(approved) == ("entered", True)
+
+
+# --- what a person edit says has changed ---
+
+
+@pytest.fixture
+def told(monkeypatch):
+    """The change tokens the case record's views hand to the documents."""
+    tokens = []
+    monkeypatch.setattr(
+        "cases.views.record_changed", lambda user, student, changed: tokens.append(set(changed))
+    )
+    return tokens
+
+
+def edit_person(client, person, **changes):
+    data = {"role": person.role, "name_en": person.name_en, "sort_order": person.sort_order}
+    data.update(changes)
+    return client.post(reverse("cases:child_edit", args=[person.student_id, "person", person.pk]), data)
+
+
+def test_an_edit_that_moves_nobody_does_not_say_the_family_order_changed(signed_in, told):
+    student = make_case()
+    mother = student.people.get(role="mother")
+
+    edit_person(signed_in, mother, birth_date="1975-08-23")  # still after the father
+
+    assert len(told) == 1
+    assert "person.birth_date" in told[0] and "person.sort_order" not in told[0]
+    assert [p.role for p in student.people.all()] == ["self", "father", "mother"]
+
+
+def test_an_edit_that_moves_someone_says_the_family_order_changed(signed_in, told):
+    student = make_case()
+    father = student.people.get(role="father")
+
+    edit_person(signed_in, father, role="other")  # the mother now comes first
+
+    assert len(told) == 1
+    assert {"person.role", "person.sort_order"} <= told[0]
+    assert [p.role for p in student.people.all()] == ["self", "mother", "other"]
+
+
+def test_an_order_kept_by_hand_is_not_said_to_change(signed_in, told):
+    student = make_case()
+    student.family_order_by_hand = True
+    student.save()
+    father = student.people.get(role="father")
+
+    edit_person(signed_in, father, role="other")
+
+    assert len(told) == 1
+    assert "person.role" in told[0] and "person.sort_order" not in told[0]
+    assert [p.role for p in student.people.all()] == ["self", "other", "mother"]
+
+
+def test_an_edit_of_the_applicant_does_not_say_the_family_order_changed(signed_in, told):
+    student = make_case()
+
+    edit_person(signed_in, student.applicant, birth_date="2003-05-18")
+
+    assert len(told) == 1
+    assert "person.birth_date" in told[0] and "person.sort_order" not in told[0]

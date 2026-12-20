@@ -25,7 +25,16 @@ class VariantAdmin(admin.ModelAdmin):
         document of the variant goes back for approval, and its generated
         files are flagged, in one transaction with the save."""
         with transaction.atomic():
-            before = Variant.objects.filter(pk=obj.pk).values_list("field_list", flat=True).first()
+            before = None
+            if change:
+                # Held until the save: two administrators saving the same
+                # variant each compare with what the other left.
+                before = (
+                    Variant.objects.select_for_update()
+                    .filter(pk=obj.pk)
+                    .values_list("field_list", flat=True)
+                    .first()
+                )
             super().save_model(request, obj, form, change)
             if not change or before == obj.field_list:
                 return

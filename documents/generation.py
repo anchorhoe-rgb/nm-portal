@@ -13,6 +13,7 @@ from .fieldlist import validate_field_list
 from .filling.engine import fill
 from .filling.package import NotOffice, kind_of, read_package
 from .filling.scan import scan
+from .filling.validate import numbered_row_problems
 from .models import Document, GeneratedFile
 
 # Every message is fixed text for staff. None carries a value from the
@@ -30,6 +31,10 @@ BAD_FIELD_LIST = "This form's field list is not valid. An administrator has to c
 NO_TEMPLATE = "This document has no template yet. An administrator uploads one."
 UNREADABLE_TEMPLATE = (
     "This document's template file cannot be read. An administrator has to upload it again."
+)
+INCONSISTENT_ROWS = (
+    "This template's numbered rows are not consistent. "
+    "An administrator has to upload a corrected template."
 )
 CHANGED = (
     "The document changed while the file was being made, so no file was kept. "
@@ -56,16 +61,20 @@ def _rows_filled(rows):
     return filled[-1] if filled else 0
 
 
-def _groups_cut_short(data, filename, groups):
+def _scan(data, filename):
+    """Every placeholder of the template whose bytes are `data`."""
+    _, parts = read_package(io.BytesIO(data))
+    return scan(kind_of(filename), parts)
+
+
+def _groups_cut_short(scanned, groups):
     """Names of the groups with a row the template has no place for.
 
     {{group.2.field}} prints row 2 and nothing else, so a template numbered
-    up to row 3 would leave a fourth row out without a word, and one
-    numbered 1 and 3 would leave out the second. A group the template
-    prints in a repeating table row has room for every row."""
-    _, parts = read_package(io.BytesIO(data))
+    up to row 3 would leave a fourth row out without a word. A group the
+    template prints in a repeating table row has room for every row."""
     numbered, repeating = {}, set()
-    for found in scan(kind_of(filename), parts).found:
+    for found in scanned.found:
         placeholder = found.placeholder
         if placeholder.group is None:
             continue
@@ -143,13 +152,18 @@ def generate(document, user, *, on_saved=None):
                 report = fill(
                     io.BytesIO(data), template.file.name, office, variant.field_list, scalars, groups
                 )
-                cut_short = _groups_cut_short(data, template.file.name, groups) if report.ok else []
+                scanned = _scan(data, template.file.name) if report.ok else None
             except (NotOffice, UnicodeDecodeError):
                 # Not a Word or Excel file, or one with a part that is not
                 # UTF-8 text: a file stored without the upload's checks.
                 raise GenerationError([UNREADABLE_TEMPLATE]) from None
             if not report.ok:
                 raise GenerationError(report.messages())
+            # The upload refuses such a template. One stored without that
+            # check would print a row with a field, or a whole row, left out.
+            if numbered_row_problems(scanned):
+                raise GenerationError([INCONSISTENT_ROWS])
+            cut_short = _groups_cut_short(scanned, groups)
             if cut_short:
                 raise GenerationError(
                     [

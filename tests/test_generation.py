@@ -437,34 +437,43 @@ def test_blank_rows_past_the_numbered_ones_are_not_refused(no_libreoffice, tmp_p
     assert generate(document, staff()).pk
 
 
+# --- numbered rows that are not consistent ---
+# add_template stores the file as a script or the shell would, without clean().
+
+INCONSISTENT_ROWS = (
+    "This template's numbered rows are not consistent. "
+    "An administrator has to upload a corrected template."
+)
 GAP = para("{{education.1.place_name}}") + para("{{education.3.place_name}}")
+UNEVEN = para("{{education.1.place_name}} {{education.1.end_text}}") + para("{{education.2.place_name}}")
 
 
-def test_a_row_the_template_skips_is_refused(no_libreoffice, tmp_path):
-    document = personal_record(make_case())  # two education rows; the template has no row 2
-    add_template(document.variant, tmp_path, GAP)
+@pytest.mark.parametrize("body", [GAP, UNEVEN])
+def test_numbered_rows_that_are_not_consistent_are_refused(no_libreoffice, tmp_path, body):
+    # Two education rows: GAP has no row 2, UNEVEN would print row 2 without its end.
+    document = personal_record(make_case())
+    add_template(document.variant, tmp_path, body)
     workflow.approve(document, translator())
 
     with pytest.raises(GenerationError) as error:
         generate(document, staff())
 
-    assert error.value.messages == [
-        "There are more rows than the template has room for: education. "
-        "An administrator has to upload a template with more rows."
-    ]
+    assert error.value.messages == [INCONSISTENT_ROWS]
     assert_nothing_was_kept(document)
 
 
-def test_a_skipped_row_past_the_last_filled_one_is_not_refused(no_libreoffice, tmp_path):
+def test_a_skipped_row_past_the_last_filled_one_is_refused_all_the_same(no_libreoffice, tmp_path):
     student = make_case()
     student.history.filter(place_name="Test University").delete()
     document = personal_record(student)
     add_template(document.variant, tmp_path, GAP)
     workflow.approve(document, translator())
 
-    text = document_text(generate(document, staff()))
+    with pytest.raises(GenerationError) as error:
+        generate(document, staff())
 
-    assert "Test High School" in text and "Test University" not in text
+    assert error.value.messages == [INCONSISTENT_ROWS]
+    assert_nothing_was_kept(document)
 
 
 def test_a_repeating_row_has_room_for_every_row(no_libreoffice, tmp_path):
