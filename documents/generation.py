@@ -11,7 +11,7 @@ from django.db import transaction
 from . import checks, context, pdf, workflow
 from .fieldlist import validate_field_list
 from .filling.engine import fill
-from .filling.package import kind_of, read_package
+from .filling.package import NotOffice, kind_of, read_package
 from .filling.scan import scan
 from .models import Document, GeneratedFile
 
@@ -19,11 +19,15 @@ from .models import Document, GeneratedFile
 # record, a path or a person's name.
 NOT_APPROVED = "Only an approved document can be generated."
 NO_APPROVER = (
-    "This document's approval has no translator with a printed name. "
-    "A translator has to send it back and approve it again."
+    "The translator who approved this document has no printed name. "
+    "An administrator sets the name on the translator's account. "
+    "The document is then sent back and approved again."
 )
 BAD_FIELD_LIST = "This form's field list is not valid. An administrator has to correct it."
 NO_TEMPLATE = "This document has no template yet. An administrator uploads one."
+UNREADABLE_TEMPLATE = (
+    "This document's template file cannot be read. An administrator has to upload it again."
+)
 CHANGED = (
     "The document changed while the file was being made, so no file was kept. "
     "It has to be approved again."
@@ -50,13 +54,14 @@ def _rows_filled(rows):
 
 
 def _groups_cut_short(data, filename, groups):
-    """Names of the groups with more rows than the template has room for.
+    """Names of the groups with a row the template has no place for.
 
     {{group.2.field}} prints row 2 and nothing else, so a template numbered
-    up to row 3 would leave a fourth row out without a word. A group the
-    template prints in a repeating table row has room for every row."""
+    up to row 3 would leave a fourth row out without a word, and one
+    numbered 1 and 3 would leave out the second. A group the template
+    prints in a repeating table row has room for every row."""
     _, parts = read_package(io.BytesIO(data))
-    room, repeating = {}, set()
+    numbered, repeating = {}, set()
     for found in scan(kind_of(filename), parts).found:
         placeholder = found.placeholder
         if placeholder.group is None:
@@ -64,12 +69,23 @@ def _groups_cut_short(data, filename, groups):
         if placeholder.index is None:
             repeating.add(placeholder.group)
         else:
-            room[placeholder.group] = max(room.get(placeholder.group, 0), placeholder.index)
+            numbered.setdefault(placeholder.group, set()).add(placeholder.index)
     return [
         name
-        for name, most in sorted(room.items())
-        if name not in repeating and _rows_filled(groups.get(name, [])) > most
+        for name, rows in sorted(numbered.items())
+        if name not in repeating
+        and not rows.issuperset(range(1, _rows_filled(groups.get(name, [])) + 1))
     ]
+
+
+def _read(template):
+    """The bytes of the stored template file."""
+    try:
+        with template.file.open("rb") as source:
+            return source.read()
+    except FileNotFoundError:
+        # The error names the place on disk, so it is not passed on.
+        raise GenerationError([UNREADABLE_TEMPLATE]) from None
 
 
 def _discard(generated):
@@ -81,13 +97,17 @@ def _discard(generated):
                 stored.delete(save=False)
 
 
-def generate(document, user):
+def generate(document, user, *, on_saved=None):
     """Fill the newest template of the document's variant and store the
     result. Returns the GeneratedFile; its `pdf_note` says why there is no
     PDF when there is none. Raises GenerationError with messages for staff.
 
     The file is kept only if the approval it was made under still stands
-    when it is recorded; it then becomes the document's one current file."""
+    when it is recorded; it then becomes the document's one current file.
+
+    `on_saved`, when given, is called with the saved GeneratedFile in the
+    transaction that saves it, for what must be recorded with the file. If
+    it raises, nothing is kept and its exception is passed on as it is."""
     if document.status != Document.Status.APPROVED:
         raise GenerationError([NOT_APPROVED])
     approver = document.approved_by
@@ -110,16 +130,21 @@ def generate(document, user):
     generated = GeneratedFile(document=document, template=template, created_by=user)
     generated.pdf_note = ""
     try:
-        with tempfile.TemporaryDirectory() as folder:
+        # A folder that cannot be removed must not replace a file that is kept.
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             office = Path(folder) / name
-            with template.file.open("rb") as source:
-                data = source.read()
-            report = fill(
-                io.BytesIO(data), template.file.name, office, variant.field_list, scalars, groups
-            )
+            data = _read(template)
+            try:
+                report = fill(
+                    io.BytesIO(data), template.file.name, office, variant.field_list, scalars, groups
+                )
+                cut_short = _groups_cut_short(data, template.file.name, groups) if report.ok else []
+            except (NotOffice, UnicodeDecodeError):
+                # Not a Word or Excel file, or one with a part that is not
+                # UTF-8 text: a file stored without the upload's checks.
+                raise GenerationError([UNREADABLE_TEMPLATE]) from None
             if not report.ok:
                 raise GenerationError(report.messages())
-            cut_short = _groups_cut_short(data, template.file.name, groups)
             if cut_short:
                 raise GenerationError(
                     [
@@ -143,11 +168,13 @@ def generate(document, user):
         # Filling and converting take time, and the approval can be withdrawn
         # meanwhile. The row is read again under the lock the workflow uses.
         with transaction.atomic():
-            workflow._lock(document)
+            workflow.lock(document)
             if (document.status, document.approved_by_id, document.approved_at) != approval:
                 raise GenerationError([CHANGED])
             document.generated_files.filter(out_of_date=False).update(out_of_date=True)
             generated.save()
+            if on_saved is not None:
+                on_saved(generated)
     except BaseException:
         # FieldFile.save writes to storage at once, before any row exists.
         _discard(generated)

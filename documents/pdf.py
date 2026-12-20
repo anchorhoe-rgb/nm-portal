@@ -20,7 +20,8 @@ def available():
 
 def convert_to_pdf(src, outdir):
     """Convert src to PDF inside outdir and return the PDF's path.
-    `outdir` must be a fresh folder holding nothing else."""
+    `outdir` must hold no PDF of that name: a folder made for this one
+    conversion."""
     src, outdir = Path(src), Path(outdir)
     # Its own profile folder, so two conversions at once do not collide. A
     # folder that cannot be removed must not replace the conversion's result.

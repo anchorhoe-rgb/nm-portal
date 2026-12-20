@@ -149,6 +149,22 @@ def too_many_rows(document, scalars, groups):
 
 
 @check
+def no_application(document, scalars, groups):
+    """A school form is made for one application. Without it there is no
+    school to compare the form with, so `wrong_school` would say nothing."""
+    if not _is_school_form(document) or document.application_id is not None:
+        return []
+    return [
+        Result(
+            BLOCKING,
+            "no_application",
+            "This school form has no application. "
+            "It has to be made again from the application it is for.",
+        )
+    ]
+
+
+@check
 def wrong_school(document, scalars, groups):
     """A school form is built for one school: the one it is applying to."""
     if document.application_id is None:

@@ -1,15 +1,18 @@
 import datetime
+import io
 import zipfile
 from pathlib import Path
 
 import pytest
 from django.conf import settings
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 
 from accounts.models import User
 from cases.models import HistoryEntry
-from documents import pdf, workflow
+from documents import checks, pdf, workflow
 from documents.generation import GenerationError, generate
-from documents.models import Document, GeneratedFile
+from documents.models import Document, GeneratedFile, Template
 
 from .factories import PERSONAL_RECORD_BODY, add_template, make_case, personal_record, staff, translator
 from .office import para
@@ -124,15 +127,32 @@ def test_no_template_is_refused(no_libreoffice):
         generate(document, staff())
 
 
+def test_a_warning_does_not_stop_generation(approved, no_libreoffice):
+    student = approved.student
+    student.passport_expiry_date = timezone.localdate() + datetime.timedelta(days=30)
+    student.save()
+    assert [r.code for r in checks.run(approved)] == ["passport_expiry"]
+
+    assert generate(approved, staff()).pk
+
+
 # --- the approval the file is made under ---
+
+NO_APPROVER = (
+    "The translator who approved this document has no printed name. "
+    "An administrator sets the name on the translator's account. "
+    "The document is then sent back and approved again."
+)
 
 
 def test_an_approval_without_an_approver_is_refused(approved, no_libreoffice):
     Document.objects.filter(pk=approved.pk).update(approved_by=None)
     approved.refresh_from_db()
 
-    with pytest.raises(GenerationError, match="no translator with a printed name"):
+    with pytest.raises(GenerationError) as error:
         generate(approved, staff())
+
+    assert error.value.messages == [NO_APPROVER]
     assert approved.generated_files.count() == 0
 
 
@@ -140,8 +160,10 @@ def test_an_approver_without_a_printed_name_is_refused(approved, no_libreoffice)
     User.objects.filter(pk=approved.approved_by_id).update(printed_name="  ")
     approved.refresh_from_db()
 
-    with pytest.raises(GenerationError, match="no translator with a printed name"):
+    with pytest.raises(GenerationError) as error:
         generate(approved, staff())
+
+    assert error.value.messages == [NO_APPROVER]
     assert approved.generated_files.count() == 0
 
 
@@ -241,6 +263,110 @@ def test_an_unexpected_failure_leaves_no_file_behind(approved, monkeypatch):
     assert_nothing_was_kept(approved)
 
 
+def test_a_refusal_after_an_earlier_success_leaves_the_earlier_file_current(approved, no_libreoffice):
+    user = staff()
+    first = generate(approved, user)
+    kept = stored_files(approved)
+    approved.student.people.update(is_sponsor=False)
+
+    with pytest.raises(GenerationError, match="exactly one sponsor"):
+        generate(approved, user)
+
+    first.refresh_from_db()
+    assert first.out_of_date is False
+    assert list(approved.generated_files.all()) == [first]
+    assert approved.current_file() == first
+    assert stored_files(approved) == kept == [f"personal-record-{approved.pk}.docx"]
+    assert "Name: TEST PERSON ONE" in document_text(first)
+
+
+# --- a template that cannot be read ---
+
+UNREADABLE = "This document's template file cannot be read. An administrator has to upload it again."
+
+
+def assert_the_template_cannot_be_read(document):
+    with pytest.raises(GenerationError) as error:
+        generate(document, staff())
+
+    assert error.value.messages == [UNREADABLE]
+    assert error.value.__cause__ is None and error.value.__suppress_context__
+    assert_nothing_was_kept(document)
+
+
+def unchecked_template(document, content):
+    """A template stored as a script or the shell would, without clean()."""
+    Template.objects.create(variant=document.variant, file=SimpleUploadedFile("template.docx", content))
+
+
+def test_a_template_missing_from_storage_is_a_message(approved, no_libreoffice):
+    stored = approved.variant.templates.first().file
+    stored.storage.delete(stored.name)
+
+    assert_the_template_cannot_be_read(approved)
+
+
+def test_a_template_that_is_not_an_office_file_is_a_message(approved, no_libreoffice):
+    unchecked_template(approved, b"made up bytes, not a zip")
+
+    assert_the_template_cannot_be_read(approved)
+
+
+def test_a_template_with_a_part_that_is_not_text_is_a_message(approved, no_libreoffice):
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr("word/document.xml", b"\xff\xfe not UTF-8")
+    unchecked_template(approved, packed.getvalue())
+
+    assert_the_template_cannot_be_read(approved)
+
+
+# --- something recorded with the file ---
+
+
+def test_on_saved_is_called_once_with_the_saved_row(approved, no_libreoffice):
+    seen = []
+
+    def on_saved(generated):
+        seen.append((generated, generated.pk, GeneratedFile.objects.filter(pk=generated.pk).exists()))
+
+    generated = generate(approved, staff(), on_saved=on_saved)
+
+    assert seen == [(generated, generated.pk, True)]
+    assert generated.pk is not None
+
+
+class MadeUpFailure(Exception):
+    pass
+
+
+def failing(generated):
+    raise MadeUpFailure("made up")
+
+
+def test_a_failure_in_on_saved_keeps_nothing(approved, fake_libreoffice):
+    with pytest.raises(MadeUpFailure) as error:
+        generate(approved, staff(), on_saved=failing)
+
+    assert str(error.value) == "made up"
+    assert_nothing_was_kept(approved)
+
+
+def test_a_failure_in_on_saved_leaves_the_earlier_file_current(approved, fake_libreoffice):
+    user = staff()
+    first = generate(approved, user)
+    kept = stored_files(approved)
+
+    with pytest.raises(MadeUpFailure):
+        generate(approved, user, on_saved=failing)
+
+    first.refresh_from_db()
+    assert first.out_of_date is False
+    assert list(approved.generated_files.all()) == [first]
+    assert approved.current_file() == first
+    assert stored_files(approved) == kept
+
+
 def test_generating_again_leaves_one_current_file(approved, no_libreoffice):
     user = staff()
 
@@ -306,6 +432,36 @@ def test_blank_rows_past_the_numbered_ones_are_not_refused(no_libreoffice, tmp_p
     workflow.approve(document, translator())
 
     assert generate(document, staff()).pk
+
+
+GAP = para("{{education.1.place_name}}") + para("{{education.3.place_name}}")
+
+
+def test_a_row_the_template_skips_is_refused(no_libreoffice, tmp_path):
+    document = personal_record(make_case())  # two education rows; the template has no row 2
+    add_template(document.variant, tmp_path, GAP)
+    workflow.approve(document, translator())
+
+    with pytest.raises(GenerationError) as error:
+        generate(document, staff())
+
+    assert error.value.messages == [
+        "There are more rows than the template has room for: education. "
+        "An administrator has to upload a template with more rows."
+    ]
+    assert_nothing_was_kept(document)
+
+
+def test_a_skipped_row_past_the_last_filled_one_is_not_refused(no_libreoffice, tmp_path):
+    student = make_case()
+    student.history.filter(place_name="Test University").delete()
+    document = personal_record(student)
+    add_template(document.variant, tmp_path, GAP)
+    workflow.approve(document, translator())
+
+    text = document_text(generate(document, staff()))
+
+    assert "Test High School" in text and "Test University" not in text
 
 
 def test_a_repeating_row_has_room_for_every_row(no_libreoffice, tmp_path):

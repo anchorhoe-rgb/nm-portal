@@ -10,7 +10,7 @@ class WorkflowError(Exception):
     pass
 
 
-def _lock(document):
+def lock(document):
     """Read the status and the approval again, and hold the row until the
     transaction ends. The copy in hand may be older than the row: someone
     else may have approved or reopened the document since it was loaded.
@@ -27,7 +27,7 @@ def reopen(document):
     withdrawn. That is read from the row under its lock, so it is right
     even when the copy in hand was loaded before the approval."""
     with transaction.atomic():
-        _lock(document)
+        lock(document)
         document.generated_files.filter(out_of_date=False).update(out_of_date=True)
         withdrawn = document.status == Document.Status.APPROVED
         if withdrawn:
@@ -46,7 +46,7 @@ def approve(document, user):
             "Your printed name is not set. An administrator adds it in the admin before you approve."
         )
     with transaction.atomic():
-        _lock(document)
+        lock(document)
         if document.status != Document.Status.ENTERED:
             raise WorkflowError("Only an entered document can be approved.")
         document.status = Document.Status.APPROVED
@@ -59,7 +59,7 @@ def send_back(document, user):
     if not user.is_translator:
         raise WorkflowError("Only a translator can send a document back.")
     with transaction.atomic():
-        _lock(document)
+        lock(document)
         if document.status != Document.Status.APPROVED:
             raise WorkflowError("Only an approved document can be sent back.")
         reopen(document)

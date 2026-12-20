@@ -156,6 +156,27 @@ def test_a_document_with_no_application_is_not_asked_about_the_school():
     assert "wrong_school" not in codes(translation({}))
 
 
+# --- a school form with no application ---
+
+
+def test_a_school_form_with_no_application_blocks(document):
+    document.application = None
+
+    results = checks.run(document)
+
+    assert [(r.level, r.code, r.field) for r in results] == [("blocking", "no_application", "")]
+    assert results[0].message == (
+        "This school form has no application. It has to be made again from the application it is for."
+    )
+
+
+def test_a_translation_with_no_application_is_not_asked_for_one():
+    document = translation(copy.deepcopy(GOOD_VALUES))
+
+    assert document.application_id is None
+    assert "no_application" not in codes(document)
+
+
 # --- stored values that no longer fit the field list ---
 
 GOOD_VALUES = {
@@ -231,6 +252,15 @@ def test_stored_values_that_do_not_fit_block_and_nothing_else_is_run(values):
         "The values stored for this document do not fit its field list. "
         "They have to be entered again or corrected by an administrator."
     )
+
+
+def test_stored_values_that_do_not_fit_are_the_only_result_when_more_is_wrong(document):
+    document.student.people.update(is_sponsor=False)
+    assert codes(document) == ["one_sponsor"]
+
+    document.values = {"applicant_name": "TEST PERSON NINE"}
+
+    assert codes(document) == ["stored_values"]
 
 
 def test_stored_values_on_a_form_with_nothing_to_type_block(document):
