@@ -31,16 +31,27 @@ def record_changed(user, student, tokens):
         hit = reads(document.variant.field_list) & tokens
         if not hit:
             continue
-        # The copy read above may be older than the row: reopen decides
-        # under the row's lock whether there was an approval to withdraw.
-        if reopen(document):
-            record(
-                user,
-                AuditLog.Action.UPDATE,
-                target="document",
-                detail=("approval withdrawn: " + ", ".join(sorted(hit)))[:200],
-                student=student,
-                document=document,
-            )
+        reopen_and_log(user, document, hit)
         touched.append(document)
     return touched
+
+
+def reopen_and_log(user, document, changed):
+    """Send `document` back for approval because of `changed`, the names
+    of what changed under it. Its generated files are flagged, and an
+    approval that was withdrawn is written to the audit log against the
+    document, with those names and never a value. Returns True when an
+    approval was withdrawn."""
+    # The copy in hand may be older than the row: reopen decides under the
+    # row's lock whether there was an approval to withdraw.
+    withdrawn = reopen(document)
+    if withdrawn:
+        record(
+            user,
+            AuditLog.Action.UPDATE,
+            target="document",
+            detail=("approval withdrawn: " + ", ".join(sorted(changed)))[:200],
+            student_id=document.student_id,
+            document=document,
+        )
+    return withdrawn

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Approvals{% endblock %}
+{% block content %}
+  <h1>Waiting for approval</h1>
+  <table>
+    <thead><tr><th>Student</th><th>Document</th><th>For</th><th>Last change</th><th></th></tr></thead>
+    <tbody>
+      {% for document in documents %}
+        <tr>
+          <td>{{ document.student }}</td>
+          <td>{{ document.document_type.name }}</td>
+          <td>{% if document.application %}{{ document.application.school.name }}{% else %}All schools{% endif %}</td>
+          <td>{{ document.updated_at|date:"Y-m-d H:i" }}</td>
+          <td><a href="{% url 'documents:detail' document.pk %}">Open</a></td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="muted">Nothing is waiting.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endblock %}

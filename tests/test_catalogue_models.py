@@ -1,3 +1,6 @@
+import copy
+import json
+
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -5,9 +8,12 @@ from django.db import IntegrityError
 from django.urls import reverse
 
 from accounts.models import User
+from audit.models import AuditLog
 from cases.models import School
-from documents.models import DocumentType, Template, Variant
+from documents import workflow
+from documents.models import DocumentType, GeneratedFile, Template, Variant
 
+from .factories import add_template, make_case, personal_record, translator
 from .office import FIELDS, make_docx, make_xlsx, para
 
 pytestmark = pytest.mark.django_db
@@ -232,3 +238,101 @@ def test_an_upload_with_comments_or_tracked_changes_is_refused(variant, tmp_path
 
         with pytest.raises(ValidationError):
             template.clean()
+
+
+# --- a field list edited in the admin ---
+
+
+def approved_with_a_file(tmp_path, approver):
+    """An approved personal record with one generated file."""
+    document = personal_record(make_case())
+    template = add_template(document.variant, tmp_path, para("{{applicant_name}}"))
+    workflow.approve(document, approver)
+    generated = GeneratedFile.objects.create(document=document, template=template, office_file="x.docx")
+    return document, generated
+
+
+def save_variant(client, variant, field_list):
+    return client.post(
+        reverse("admin:documents_variant_change", args=[variant.pk]),
+        {"document_type": variant.document_type_id, "name": variant.name, "school": variant.school_id,
+         "field_list": json.dumps(field_list)},
+    )
+
+
+def test_a_changed_field_list_sends_approved_documents_back_for_approval(client, tmp_path):
+    approver = translator()
+    document, generated = approved_with_a_file(tmp_path, approver)
+    other, _ = approved_with_a_file(tmp_path, approver)
+    waiting = personal_record(make_case())
+    variant = document.variant
+    changed = copy.deepcopy(variant.field_list)
+    changed[0]["label"] = "Name in full"
+    admin = User.objects.create(email="admin@school.test", is_administrator=True)
+    client.force_login(admin)
+
+    response = save_variant(client, variant, changed)
+
+    assert response.status_code == 302
+    variant.refresh_from_db()
+    assert variant.field_list == changed
+    for approved in (document, other):
+        approved.refresh_from_db()
+        assert (approved.status, approved.approved_by, approved.approved_at) == ("entered", None, None)
+        entry = AuditLog.objects.get(document=approved)
+        assert (entry.user, entry.action, entry.target, entry.student) == (
+            admin, "update", "document", approved.student,
+        )
+        assert entry.detail == "approval withdrawn: variant.field_list"
+    generated.refresh_from_db()
+    assert generated.out_of_date is True
+    # A document that was not approved has no approval to withdraw.
+    assert not AuditLog.objects.filter(document=waiting).exists()
+
+
+def test_saving_a_variant_without_changing_its_field_list_withdraws_nothing(client, tmp_path):
+    document, generated = approved_with_a_file(tmp_path, translator())
+    variant = document.variant
+    client = admin_client(client)
+
+    response = save_variant(client, variant, variant.field_list)
+
+    assert response.status_code == 302
+    document.refresh_from_db()
+    generated.refresh_from_db()
+    assert document.status == "approved"
+    assert generated.out_of_date is False
+    assert not AuditLog.objects.filter(document=document).exists()
+
+
+def test_a_field_list_the_admin_refuses_withdraws_nothing(client, tmp_path):
+    document, generated = approved_with_a_file(tmp_path, translator())
+    client = admin_client(client)
+
+    response = save_variant(client, document.variant, [{"name": "Bad Name"}])
+
+    assert response.status_code == 200
+    document.refresh_from_db()
+    assert document.status == "approved"
+
+
+def test_a_field_list_change_is_undone_when_the_audit_row_fails(client, tmp_path, monkeypatch):
+    document, generated = approved_with_a_file(tmp_path, translator())
+    variant = document.variant
+    before = copy.deepcopy(variant.field_list)
+    changed = copy.deepcopy(before)
+    changed[0]["label"] = "Name in full"
+    client = admin_client(client)
+
+    def failing_record(*args, **kwargs):
+        raise RuntimeError("made up: the audit row failed")
+
+    monkeypatch.setattr("documents.staleness.record", failing_record)
+    with pytest.raises(RuntimeError):
+        save_variant(client, variant, changed)
+
+    variant.refresh_from_db()
+    document.refresh_from_db()
+    generated.refresh_from_db()
+    assert variant.field_list == before
+    assert (document.status, generated.out_of_date) == ("approved", False)

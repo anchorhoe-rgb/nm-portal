@@ -98,6 +98,9 @@ class StudentDetailView(LoginRequiredMixin, DetailView):
             "person"
         )
         context["applications"] = student.applications.select_related("school")
+        context["documents"] = student.documents.select_related(
+            "document_type", "variant", "application__school"
+        ).prefetch_related("generated_files")
         return context
 
     def get(self, request, *args, **kwargs):

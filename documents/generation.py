@@ -19,9 +19,12 @@ from .models import Document, GeneratedFile
 # record, a path or a person's name.
 NOT_APPROVED = "Only an approved document can be generated."
 NO_APPROVER = (
+    "This document has no approving translator. "
+    "A translator has to send it back and approve it again."
+)
+NO_PRINTED_NAME = (
     "The translator who approved this document has no printed name. "
-    "An administrator sets the name on the translator's account. "
-    "The document is then sent back and approved again."
+    "An administrator sets the name on the translator's account."
 )
 BAD_FIELD_LIST = "This form's field list is not valid. An administrator has to correct it."
 NO_TEMPLATE = "This document has no template yet. An administrator uploads one."
@@ -111,8 +114,10 @@ def generate(document, user, *, on_saved=None):
     if document.status != Document.Status.APPROVED:
         raise GenerationError([NOT_APPROVED])
     approver = document.approved_by
-    if approver is None or not approver.printed_name.strip():
+    if approver is None:
         raise GenerationError([NO_APPROVER])
+    if not approver.printed_name.strip():
+        raise GenerationError([NO_PRINTED_NAME])
     approval = (document.status, approver.pk, document.approved_at)
     variant = document.variant
     # A field list saved without being checked would break the checks below.

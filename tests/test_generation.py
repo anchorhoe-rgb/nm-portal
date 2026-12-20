@@ -139,9 +139,12 @@ def test_a_warning_does_not_stop_generation(approved, no_libreoffice):
 # --- the approval the file is made under ---
 
 NO_APPROVER = (
+    "This document has no approving translator. "
+    "A translator has to send it back and approve it again."
+)
+NO_PRINTED_NAME = (
     "The translator who approved this document has no printed name. "
-    "An administrator sets the name on the translator's account. "
-    "The document is then sent back and approved again."
+    "An administrator sets the name on the translator's account."
 )
 
 
@@ -163,7 +166,7 @@ def test_an_approver_without_a_printed_name_is_refused(approved, no_libreoffice)
     with pytest.raises(GenerationError) as error:
         generate(approved, staff())
 
-    assert error.value.messages == [NO_APPROVER]
+    assert error.value.messages == [NO_PRINTED_NAME]
     assert approved.generated_files.count() == 0
 
 
