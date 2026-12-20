@@ -12,6 +12,11 @@ session, and a denied command ends the review with no output. Use only your file
 reading and search tools. The folder is not a git repository; everything git would
 tell you is in `_agy_review/`.
 
+Do all the reading yourself. Do not start a subagent, a research task or anything else
+that runs in the background, and do not wait for one: this session ends with your first
+reply, so a reply that says you are waiting is the only thing that comes back and the
+review is lost. Reply once, when the review is finished.
+
 ## What you are looking at
 
 The folder you are in is a copy of the repository's files. Read only inside it.
@@ -48,7 +53,9 @@ code), say so in one line at the end of Warnings / Suggestions and move on.
 
 ## Your reply
 
-Use exactly this shape. The first line must be the verdict line.
+Use exactly this shape. The first line must be the verdict line. Nothing comes before
+it: no greeting, no progress note and no sentence about what you are about to do. A
+reply whose first line is anything else is thrown away as "no review".
 
 ```
 VERDICT: APPROVE
