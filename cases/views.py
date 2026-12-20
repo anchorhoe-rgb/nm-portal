@@ -9,6 +9,7 @@ from django.views.generic import CreateView, DeleteView, DetailView, FormView, L
 
 from audit.models import AuditLog
 from audit.services import record
+from documents.staleness import record_changed
 
 from .forms import (
     ApplicationForm,
@@ -128,6 +129,9 @@ class StudentUpdateView(LoginRequiredMixin, UpdateView):
                 detail=", ".join(form.changed_data)[:200],
                 student=self.object,
             )
+            record_changed(
+                self.request.user, self.object, {f"student.{name}" for name in form.changed_data}
+            )
         return redirect("cases:student_detail", pk=self.object.pk)
 
 
@@ -147,6 +151,7 @@ class FamilyOrderResetView(LoginRequiredMixin, View):
                 detail="family order reset",
                 student=student,
             )
+            record_changed(request.user, student, {"person.sort_order"})
         return redirect("cases:student_detail", pk=student.pk)
 
 
@@ -184,6 +189,11 @@ class ChildMixin(LoginRequiredMixin):
             self.request.user, action, target=self.kind, detail=detail[:200], student=self.student
         )
 
+    def changed(self, *what):
+        """Tell the documents which part of the record changed, for example
+        changed("added") or changed("birth_date", "role")."""
+        record_changed(self.request.user, self.student, {f"{self.kind}.{name}" for name in what})
+
 
 class ChildFormMixin(ChildMixin):
     template_name = "cases/child_form.html"
@@ -204,6 +214,7 @@ class ChildCreateView(ChildFormMixin, CreateView):
             if self.model is Person:
                 place_new_person(self.student, self.object)
             self.log(AuditLog.Action.CREATE)
+            self.changed("added")
         return redirect(self.get_success_url())
 
 
@@ -228,6 +239,10 @@ class ChildUpdateView(ChildFormMixin, UpdateView):
                 elif changed & {"birth_date", "role"} and not self.student.family_order_by_hand:
                     apply_default_order(self.student)
             self.log(AuditLog.Action.UPDATE, ", ".join(form.changed_data))
+            if self.model is Person and changed & {"birth_date", "role"}:
+                # The default family order may have moved people.
+                changed.add("sort_order")
+            self.changed(*changed)
         return redirect(self.get_success_url())
 
 
@@ -283,4 +298,5 @@ class ChildDeleteView(ChildMixin, DeleteView):
         with transaction.atomic():
             self.object.delete()
             self.log(AuditLog.Action.DELETE)
+            self.changed("deleted")
         return redirect(self.get_success_url())

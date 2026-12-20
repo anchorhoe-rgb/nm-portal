@@ -125,6 +125,18 @@ def test_reopening_from_an_older_copy_still_withdraws_the_approval(document, tmp
     assert (older.status, older.approved_by) == ("entered", None)
 
 
+def test_reopen_says_whether_it_withdrew_an_approval(document):
+    older = Document.objects.get(pk=document.pk)
+    assert workflow.reopen(document) is False
+
+    workflow.approve(document, translator())
+    assert older.status == "entered"
+
+    # Decided from the row, not from the copy in hand.
+    assert workflow.reopen(older) is True
+    assert workflow.reopen(older) is False
+
+
 def test_sending_back_from_an_older_copy_is_refused_once_it_was_reopened(document):
     user = translator()
     workflow.approve(document, user)

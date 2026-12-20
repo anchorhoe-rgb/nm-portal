@@ -23,15 +23,19 @@ def _lock(document):
 
 def reopen(document):
     """Values or record facts changed: the approval no longer stands and
-    any generated file no longer matches."""
+    any generated file no longer matches. Returns True when an approval was
+    withdrawn. That is read from the row under its lock, so it is right
+    even when the copy in hand was loaded before the approval."""
     with transaction.atomic():
         _lock(document)
         document.generated_files.filter(out_of_date=False).update(out_of_date=True)
-        if document.status == Document.Status.APPROVED:
+        withdrawn = document.status == Document.Status.APPROVED
+        if withdrawn:
             document.status = Document.Status.ENTERED
             document.approved_by = None
             document.approved_at = None
             document.save(update_fields=["status", "approved_by", "approved_at", "updated_at"])
+    return withdrawn
 
 
 def approve(document, user):
