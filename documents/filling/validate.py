@@ -72,14 +72,19 @@ def validate_template(source, filename, field_list):
         return report
 
     values = Values(field_list, {}, {})
-    scanned = scan(kind, parts)
-    errors = (
-        scanned.broken
-        + structure_problems(kind, parts, scanned)
-        + _field_problems(scanned, values)
-        + formatter_problems(scanned, values)
-        + _formula_problems(kind, parts, values)
-    )
+    try:
+        scanned = scan(kind, parts)
+        errors = (
+            scanned.broken
+            + structure_problems(kind, parts, scanned)
+            + _field_problems(scanned, values)
+            + formatter_problems(scanned, values)
+            + _formula_problems(kind, parts, values)
+        )
+    except UnicodeDecodeError:
+        # Office writes its parts as UTF-8. The message says nothing of the content.
+        report.errors.append("A part of this file is not written the way Word and Excel write it.")
+        return report
     report.errors = list(dict.fromkeys(errors))
     report.placeholders = sorted({found.placeholder.key for found in scanned.found})
     used = {f.placeholder.group or f.placeholder.name for f in scanned.found}
