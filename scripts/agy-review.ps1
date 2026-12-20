@@ -176,6 +176,9 @@ try {
         'and the review would be lost. Use only your file reading and search tools. Read the file ' +
         '_agy_review/instructions.md in the ' +
         'current folder and carry out the review it describes. ' +
+        'Do all the reading yourself: do not start a subagent or a background task and ' +
+        'do not wait for one, because this session ends with your first reply. ' +
+        'Reply once, when the review is finished, with no progress note before it. ' +
         'Put your whole review in this reply, starting with the VERDICT line.'
 
     Push-Location $work
