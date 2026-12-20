@@ -1,12 +1,11 @@
-import sys
-
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import CommandError
 
 from documents.filling.inspect import describe
 from documents.filling.package import NotOffice
+from documents.management.fixed_usage import FixedUsageCommand
 
 
-class Command(BaseCommand):
+class Command(FixedUsageCommand):
     help = (
         "List a template's parts, tables, text runs, shared strings and cells with the "
         "positions a recipe uses. Shows structure only: lengths and placeholders, no text. "
@@ -18,21 +17,6 @@ class Command(BaseCommand):
         "Usage: inspect_template <path> [--show-text]. "
         "Put the path in quotes if it has spaces."
     )
-
-    def create_parser(self, prog_name, subcommand, **kwargs):
-        parser = super().create_parser(prog_name, subcommand, **kwargs)
-        from_command_line = parser.called_from_command_line
-
-        def error(message):
-            # The message argparse builds repeats what was typed, which can
-            # be part of a file name. Say how the command is used instead.
-            if from_command_line:
-                sys.stderr.write(self.USAGE + "\n")
-                sys.exit(2)
-            raise CommandError(self.USAGE)
-
-        parser.error = error
-        return parser
 
     def add_arguments(self, parser):
         # --show-text must be typed in full: a shortened form turns nothing on.
