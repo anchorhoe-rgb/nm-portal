@@ -16,6 +16,17 @@ class User(AbstractUser):
         default=False,
         help_text="Can manage users, schools, checklists and templates in the admin.",
     )
+    printed_name = models.CharField(
+        max_length=200,
+        blank=True,
+        help_text="A translator's name as printed on translations. Needed before they can approve.",
+    )
+    printed_name_kana = models.CharField(
+        "Printed name (katakana)",
+        max_length=200,
+        blank=True,
+        help_text="The same name in katakana, for translations that print both.",
+    )
 
     @property
     def is_translator(self):

@@ -604,3 +604,36 @@ def test_reset_button_shows_only_for_a_family_ordered_by_hand(signed_in):
 
     assert _reset_url(plain).encode() not in signed_in.get(detail(plain)).content
     assert _reset_url(by_hand).encode() in signed_in.get(detail(by_hand)).content
+
+
+# --- documents ---
+
+from .factories import make_case, personal_record  # noqa: E402
+
+
+def test_an_application_that_has_documents_cannot_be_deleted(signed_in):
+    student = make_case()
+    document = personal_record(student)
+    url = child_url("child_delete", student, "application", document.application)
+
+    shown = signed_in.get(url)
+    AuditLog.objects.all().delete()
+    posted = signed_in.post(url)
+
+    for response in (shown, posted):
+        assert response.status_code == 200
+        assert "This application has 1 document(s)." in response.content.decode()
+        assert '<button type="submit">Delete</button>' not in response.content.decode()
+    assert Application.objects.filter(pk=document.application.pk).exists()
+    assert not AuditLog.objects.filter(action="delete").exists()
+
+
+def test_an_application_with_no_documents_can_be_deleted(signed_in):
+    student = make_case()
+    application = student.applications.first()
+
+    response = signed_in.post(child_url("child_delete", student, "application", application))
+
+    assert response.status_code == 302
+    assert not Application.objects.filter(pk=application.pk).exists()
+    assert AuditLog.objects.filter(action="delete", target="application").count() == 1

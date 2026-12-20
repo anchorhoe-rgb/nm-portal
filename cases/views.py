@@ -243,6 +243,14 @@ class ChildDeleteView(ChildMixin, DeleteView):
 
     def blocked_message(self):
         """Why this row cannot be deleted yet, or an empty string."""
+        if self.model is Application:
+            documents = self.object.documents.count()
+            if not documents:
+                return ""
+            return (
+                f"This application has {documents} document(s). "
+                "An application that has documents is kept."
+            )
         if self.model is not Person:
             return ""
         accounts = self.object.bank_accounts.count()
@@ -267,7 +275,7 @@ class ChildDeleteView(ChildMixin, DeleteView):
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
         if self.blocked_message():
-            # Deleting would silently take the accounts and businesses too.
+            # Deleting would silently take what the row holds with it.
             return self.render_to_response(self.get_context_data())
         return super().post(request, *args, **kwargs)
 
