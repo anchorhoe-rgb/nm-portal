@@ -1,5 +1,6 @@
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -51,3 +52,51 @@ def test_a_failing_libreoffice_is_an_error(tmp_path, monkeypatch):
 
     with pytest.raises(pdf.ConversionError, match="could not convert"):
         pdf.convert_to_pdf(tmp_path / "file.docx", tmp_path)
+
+
+def test_an_empty_pdf_is_an_error(tmp_path, monkeypatch):
+    def fake_run(command, **kwargs):
+        (tmp_path / "file.pdf").write_bytes(b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    with pytest.raises(pdf.ConversionError, match="produced no PDF"):
+        pdf.convert_to_pdf(tmp_path / "file.docx", tmp_path)
+
+
+def test_a_libreoffice_that_takes_too_long_is_an_error(tmp_path, monkeypatch):
+    def hang(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", hang)
+
+    with pytest.raises(pdf.ConversionError, match="could not convert"):
+        pdf.convert_to_pdf(tmp_path / "file.docx", tmp_path)
+
+
+def test_a_libreoffice_that_is_not_there_is_an_error(tmp_path, monkeypatch):
+    def missing(command, **kwargs):
+        raise FileNotFoundError(command[0])
+
+    monkeypatch.setattr(subprocess, "run", missing)
+
+    with pytest.raises(pdf.ConversionError, match="could not convert"):
+        pdf.convert_to_pdf(tmp_path / "file.docx", tmp_path)
+
+
+def test_a_profile_folder_that_cannot_be_removed_does_not_replace_the_result(tmp_path, monkeypatch):
+    asked = []
+    real = tempfile.TemporaryDirectory
+
+    def spy(*args, **kwargs):
+        asked.append(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", spy)
+    monkeypatch.setattr(
+        subprocess, "run", lambda command, **kwargs: (tmp_path / "file.pdf").write_bytes(b"%PDF-1.7")
+    )
+
+    pdf.convert_to_pdf(tmp_path / "file.docx", tmp_path)
+
+    assert asked == [{"ignore_cleanup_errors": True}]

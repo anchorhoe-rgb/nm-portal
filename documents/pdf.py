@@ -19,10 +19,12 @@ def available():
 
 
 def convert_to_pdf(src, outdir):
-    """Convert src to PDF inside outdir and return the PDF's path."""
+    """Convert src to PDF inside outdir and return the PDF's path.
+    `outdir` must be a fresh folder holding nothing else."""
     src, outdir = Path(src), Path(outdir)
-    with tempfile.TemporaryDirectory() as profile:
-        # Its own profile folder, so two conversions at once do not collide.
+    # Its own profile folder, so two conversions at once do not collide. A
+    # folder that cannot be removed must not replace the conversion's result.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
         command = [
             settings.SOFFICE_BINARY,
             f"-env:UserInstallation={Path(profile).as_uri()}",
@@ -38,6 +40,6 @@ def convert_to_pdf(src, outdir):
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
             raise ConversionError(f"LibreOffice could not convert {src.name}") from error
     pdf = outdir / (src.stem + ".pdf")
-    if not pdf.exists():
+    if not pdf.is_file() or pdf.stat().st_size == 0:
         raise ConversionError(f"LibreOffice produced no PDF for {src.name}")
     return pdf

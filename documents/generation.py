@@ -1,0 +1,155 @@
+"""Produce the Office file, and the PDF when it can be made, for a document."""
+
+import contextlib
+import io
+import tempfile
+from pathlib import Path
+
+from django.core.files import File
+from django.db import transaction
+
+from . import checks, context, pdf, workflow
+from .fieldlist import validate_field_list
+from .filling.engine import fill
+from .filling.package import kind_of, read_package
+from .filling.scan import scan
+from .models import Document, GeneratedFile
+
+# Every message is fixed text for staff. None carries a value from the
+# record, a path or a person's name.
+NOT_APPROVED = "Only an approved document can be generated."
+NO_APPROVER = (
+    "This document's approval has no translator with a printed name. "
+    "A translator has to send it back and approve it again."
+)
+BAD_FIELD_LIST = "This form's field list is not valid. An administrator has to correct it."
+NO_TEMPLATE = "This document has no template yet. An administrator uploads one."
+CHANGED = (
+    "The document changed while the file was being made, so no file was kept. "
+    "It has to be approved again."
+)
+PDF_SKIPPED = "The PDF was skipped: LibreOffice is not installed on this machine."
+PDF_FAILED = "The PDF could not be made. The Office file is ready."
+
+
+class GenerationError(Exception):
+    def __init__(self, messages):
+        super().__init__("; ".join(messages))
+        self.messages = messages
+
+
+def _rows_filled(rows):
+    """How many rows are printed: up to the last one that holds a value.
+    Empty rows after it, such as a form's blank lines, print nothing."""
+    filled = [
+        number
+        for number, row in enumerate(rows, start=1)
+        if any(value not in (None, "") for value in row.values())
+    ]
+    return filled[-1] if filled else 0
+
+
+def _groups_cut_short(data, filename, groups):
+    """Names of the groups with more rows than the template has room for.
+
+    {{group.2.field}} prints row 2 and nothing else, so a template numbered
+    up to row 3 would leave a fourth row out without a word. A group the
+    template prints in a repeating table row has room for every row."""
+    _, parts = read_package(io.BytesIO(data))
+    room, repeating = {}, set()
+    for found in scan(kind_of(filename), parts).found:
+        placeholder = found.placeholder
+        if placeholder.group is None:
+            continue
+        if placeholder.index is None:
+            repeating.add(placeholder.group)
+        else:
+            room[placeholder.group] = max(room.get(placeholder.group, 0), placeholder.index)
+    return [
+        name
+        for name, most in sorted(room.items())
+        if name not in repeating and _rows_filled(groups.get(name, [])) > most
+    ]
+
+
+def _discard(generated):
+    """Take the files of a GeneratedFile that is not kept out of storage
+    again. A file that cannot be removed must not hide why it is not kept."""
+    for stored in (generated.office_file, generated.pdf_file):
+        if stored:
+            with contextlib.suppress(Exception):
+                stored.delete(save=False)
+
+
+def generate(document, user):
+    """Fill the newest template of the document's variant and store the
+    result. Returns the GeneratedFile; its `pdf_note` says why there is no
+    PDF when there is none. Raises GenerationError with messages for staff.
+
+    The file is kept only if the approval it was made under still stands
+    when it is recorded; it then becomes the document's one current file."""
+    if document.status != Document.Status.APPROVED:
+        raise GenerationError([NOT_APPROVED])
+    approver = document.approved_by
+    if approver is None or not approver.printed_name.strip():
+        raise GenerationError([NO_APPROVER])
+    approval = (document.status, approver.pk, document.approved_at)
+    variant = document.variant
+    # A field list saved without being checked would break the checks below.
+    if validate_field_list(variant.field_list, variant.document_type.core_fields):
+        raise GenerationError([BAD_FIELD_LIST])
+    failures = checks.blocking(checks.run(document))
+    if failures:
+        raise GenerationError([failure.message for failure in failures])
+    template = variant.templates.first()
+    if template is None:
+        raise GenerationError([NO_TEMPLATE])
+
+    scalars, groups = context.build(document)
+    name = f"{document.document_type.code}-{document.pk}{Path(template.file.name).suffix.lower()}"
+    generated = GeneratedFile(document=document, template=template, created_by=user)
+    generated.pdf_note = ""
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            office = Path(folder) / name
+            with template.file.open("rb") as source:
+                data = source.read()
+            report = fill(
+                io.BytesIO(data), template.file.name, office, variant.field_list, scalars, groups
+            )
+            if not report.ok:
+                raise GenerationError(report.messages())
+            cut_short = _groups_cut_short(data, template.file.name, groups)
+            if cut_short:
+                raise GenerationError(
+                    [
+                        f"There are more rows than the template has room for: {group}. "
+                        "An administrator has to upload a template with more rows."
+                        for group in cut_short
+                    ]
+                )
+            with office.open("rb") as handle:
+                generated.office_file.save(name, File(handle), save=False)
+            if not pdf.available():
+                generated.pdf_note = PDF_SKIPPED
+            else:
+                try:
+                    made = pdf.convert_to_pdf(office, folder)
+                except pdf.ConversionError:
+                    generated.pdf_note = PDF_FAILED
+                else:
+                    with made.open("rb") as handle:
+                        generated.pdf_file.save(f"{office.stem}.pdf", File(handle), save=False)
+        # Filling and converting take time, and the approval can be withdrawn
+        # meanwhile. The row is read again under the lock the workflow uses.
+        with transaction.atomic():
+            workflow._lock(document)
+            if (document.status, document.approved_by_id, document.approved_at) != approval:
+                raise GenerationError([CHANGED])
+            document.generated_files.filter(out_of_date=False).update(out_of_date=True)
+            generated.save()
+    except BaseException:
+        # FieldFile.save writes to storage at once, before any row exists.
+        _discard(generated)
+        raise
+    return generated
