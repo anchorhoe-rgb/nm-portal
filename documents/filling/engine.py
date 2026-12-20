@@ -1,16 +1,17 @@
 """Fill a Word or Excel template with a document's values."""
 
-import re
 from dataclasses import dataclass, field
 
 from documents.fieldlist import missing_required
-from documents.formatters import FORMATTERS
 
 from .excel import fill_drawing, fill_shared_strings, fill_sheet
 from .package import kind_of, read_package, write_package
 from .scan import (
+    FORMULAS_PROBLEM,
     SHARED_STRINGS_PART,
     drawing_parts,
+    formatter_problems,
+    has_formulas,
     scan,
     sheet_parts,
     structure_problems,
@@ -18,9 +19,6 @@ from .scan import (
 )
 from .values import Values
 from .word import fill_word_part
-
-
-_FORMULA = re.compile(r"<f[\s>/]")
 
 
 @dataclass
@@ -40,22 +38,6 @@ class FillReport:
         return lines
 
 
-def _formatter_problems(scanned, values):
-    """Formatters the fillers could not apply: an unknown one, or one for
-    another type of field."""
-    problems = []
-    for found in scanned.found:
-        placeholder = found.placeholder
-        type_, formatter = values.type_of(placeholder), placeholder.formatter
-        if type_ is None or formatter is None:
-            continue
-        if formatter not in FORMATTERS:
-            problems.append(f"{placeholder.raw} uses an unknown formatter.")
-        elif FORMATTERS[formatter].for_type != type_:
-            problems.append(f"{placeholder.raw}: |{formatter} is for {FORMATTERS[formatter].for_type} fields.")
-    return list(dict.fromkeys(problems))
-
-
 def fill(source, filename, destination, field_list, scalars, groups):
     """Fill the template `source` (a path or binary file object, named
     `filename`) and write the result to `destination`.
@@ -71,7 +53,7 @@ def fill(source, filename, destination, field_list, scalars, groups):
     scanned = scan(kind, parts)
     report = FillReport(
         unknown=sorted({f.placeholder.raw for f in scanned.found if values.type_of(f.placeholder) is None}),
-        broken=scanned.broken + structure_problems(kind, parts, scanned) + _formatter_problems(scanned, values),
+        broken=scanned.broken + structure_problems(kind, parts, scanned) + formatter_problems(scanned, values),
         missing=missing_required(field_list, scalars, groups),
     )
     if not report.ok:
@@ -89,10 +71,8 @@ def fill(source, filename, destination, field_list, scalars, groups):
             xml, numbers = fill_shared_strings(parts[SHARED_STRINGS_PART].decode("utf-8"), values)
             parts[SHARED_STRINGS_PART] = xml.encode("utf-8")
         if numbers:
-            if any(_FORMULA.search(parts[name].decode("utf-8")) for name in sheet_parts(parts)):
-                # A formula keeps the result it was saved with, so a total
-                # would be printed from the template's numbers, not these.
-                report.broken.append("The workbook has formulas; the portal does not recalculate them.")
+            if has_formulas(parts):
+                report.broken.append(FORMULAS_PROBLEM)
                 return report
             for name in sheet_parts(parts):
                 rewrite(name, lambda xml: fill_sheet(xml, numbers))

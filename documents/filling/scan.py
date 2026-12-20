@@ -3,6 +3,8 @@
 import re
 from dataclasses import dataclass, field
 
+from documents.formatters import FORMATTERS
+
 from .placeholders import (
     DRAWING_PARAGRAPH,
     DRAWING_TEXT,
@@ -24,6 +26,10 @@ _SHEET_PART = re.compile(r"^xl/worksheets/[^/]+\.xml$")
 SHARED_STRINGS_PART = "xl/sharedStrings.xml"
 REQUIRED_PART = {"word": "word/document.xml", "excel": SHARED_STRINGS_PART}
 _STRING_OPENING = re.compile(r"<si[\s>/]")
+_FORMULA = re.compile(r"<f[\s>/]")
+# A formula keeps the result it was saved with, so a total would be printed
+# from the template's numbers, not from the ones filled in.
+FORMULAS_PROBLEM = "The workbook has formulas; the portal does not recalculate them."
 
 
 def word_parts(parts):
@@ -115,3 +121,24 @@ def structure_problems(kind, parts, scanned):
     if row_groups and scanned.nested_tables:
         problems.append("Repeating rows are not supported in a file with nested tables.")
     return list(dict.fromkeys(problems))
+
+
+def formatter_problems(scanned, values):
+    """Formatters the fillers could not apply: an unknown one, or one for
+    another type of field."""
+    problems = []
+    for found in scanned.found:
+        placeholder = found.placeholder
+        type_, formatter = values.type_of(placeholder), placeholder.formatter
+        if type_ is None or formatter is None:
+            continue
+        if formatter not in FORMATTERS:
+            problems.append(f"{placeholder.raw} uses an unknown formatter.")
+        elif FORMATTERS[formatter].for_type != type_:
+            problems.append(f"{placeholder.raw}: |{formatter} is for {FORMATTERS[formatter].for_type} fields.")
+    return list(dict.fromkeys(problems))
+
+
+def has_formulas(parts):
+    """Whether any sheet of a workbook holds a formula."""
+    return any(_FORMULA.search(parts[name].decode("utf-8")) for name in sheet_parts(parts))

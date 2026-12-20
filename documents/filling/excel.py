@@ -31,6 +31,20 @@ def _escaped(values):
     return value_for
 
 
+def number_placeholder(item, values):
+    """The placeholder a number cell is made from, or None. `item` is one
+    shared string: it qualifies when it is exactly one placeholder of a
+    number field, with no formatter."""
+    text = "".join(node.group(2) for node in SHEET_TEXT.finditer(PHONETIC.sub("", item)))
+    placeholders = find(text)
+    if len(placeholders) != 1:
+        return None
+    only = placeholders[0]
+    if text.strip() == only.raw and only.formatter is None and values.type_of(only) in _NUMBER_TYPES:
+        return only
+    return None
+
+
 def fill_shared_strings(xml, values):
     """Return (xml, numbers). Placeholders in each string are replaced.
 
@@ -48,14 +62,8 @@ def fill_shared_strings(xml, values):
         placeholders = find(text)
         if not placeholders:
             return match.group(0)
-        only = placeholders[0]
-        if (
-            len(placeholders) == 1
-            and text.strip() == only.raw
-            and only.formatter is None
-            and values.type_of(only) in _NUMBER_TYPES
-            and _is_number(values.get(only))
-        ):
+        only = number_placeholder(item, values)
+        if only is not None and _is_number(values.get(only)):
             numbers[position] = values.text(only)
             return "<si><t></t></si>"
         return SHEET_TEXT.sub(
