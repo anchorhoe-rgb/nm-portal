@@ -28,7 +28,8 @@ def variant(school_form):
 
 
 def upload(tmp_path, body, name="template.docx"):
-    path = make_docx(tmp_path / name, body)
+    # The name is the upload's only: a long one need not exist on disk.
+    path = make_docx(tmp_path / "upload.docx", body)
     return SimpleUploadedFile(name, path.read_bytes())
 
 
