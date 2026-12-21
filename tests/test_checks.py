@@ -74,6 +74,14 @@ def test_no_passport_date_is_not_a_warning(document):
     assert "passport_expiry" not in codes(document)
 
 
+def test_a_translation_is_not_warned_about_the_passport():
+    document = translation({})
+    document.student.passport_expiry_date = timezone.localdate() + datetime.timedelta(days=30)
+    document.student.save()
+
+    assert "passport_expiry" not in codes(document)
+
+
 def test_a_gap_in_education_warns(document):
     HistoryEntry.objects.create(
         student=document.student, kind="education", place_name="Test Graduate School",
@@ -84,6 +92,35 @@ def test_a_gap_in_education_warns(document):
 
     assert [r.level for r in results] == ["warning"]
     assert "63 months between education entries 2 and 3" in results[0].message
+
+
+@pytest.mark.parametrize(
+    "start, expected",
+    [(datetime.date(2022, 9, 30), False), (datetime.date(2022, 10, 1), True)],
+    ids=["6 months", "7 months"],
+)
+def test_a_gap_warns_only_when_it_is_longer_than_six_months(document, start, expected):
+    # The entry before it ended on 1 March 2022. Months are counted by the
+    # calendar: September is 6 months after March whatever the day.
+    HistoryEntry.objects.create(
+        student=document.student, kind="education", place_name="Test Graduate School", start_date=start,
+    )
+
+    messages = [r.message for r in checks.run(document) if r.code == "education_gap"]
+
+    assert messages == (
+        ["There are 7 months between education entries 2 and 3."] if expected else []
+    )
+
+
+def test_an_entry_with_no_end_date_is_not_measured(document):
+    document.student.history.filter(place_name="Test University").update(end_date=None)
+    HistoryEntry.objects.create(
+        student=document.student, kind="education", place_name="Test Graduate School",
+        start_date=datetime.date(2030, 6, 1),
+    )
+
+    assert "education_gap" not in codes(document)
 
 
 def test_a_school_holiday_or_a_job_is_not_a_gap(document):

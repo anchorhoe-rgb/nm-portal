@@ -28,11 +28,14 @@ class VariantAdmin(admin.ModelAdmin):
             before = None
             if change:
                 # Held until the save: two administrators saving the same
-                # variant each compare with what the other left.
+                # variant each compare with what the other left. The model's
+                # default ordering is taken off: it would join the document
+                # type into the locked query.
                 before = (
                     Variant.objects.select_for_update()
                     .filter(pk=obj.pk)
                     .values_list("field_list", flat=True)
+                    .order_by()
                     .first()
                 )
             super().save_model(request, obj, form, change)

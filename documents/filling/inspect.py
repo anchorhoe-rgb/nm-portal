@@ -30,6 +30,11 @@ _SHEET_NAME = re.compile(r'<sheet [^>]*?\bname="([^"]*)"')
 _CHARACTER_DATA = re.compile(r">([^<]*[^<\s][^<]*)<")
 _TRACKED = re.compile(r"<w:(?:ins|del|delText)[ >/]")
 _INLINE_STRING = re.compile(r"<is[ >]")
+# Where Word and Excel keep custom document properties: names and values
+# that staff or an add-in typed. The recipe copies the part as it is, and
+# LibreOffice can carry its content into a PDF.
+_CUSTOM_PROPERTIES_PART = "docprops/custom.xml"
+_CUSTOM_PROPERTY = re.compile(r"<(?:[\w.-]+:)?property[\s>/]")
 _XML_NAMES = (".xml", ".rels", ".vml")
 # The words Word and Excel build part names from. A name made only of
 # these and digits says nothing about a person; any other name is hidden,
@@ -76,9 +81,10 @@ def text_node_count(xml):
 
 
 def blockers(parts):
-    """Reasons prepare_template refuses a package: kinds of content the
-    filling engine never reads, where a past student's data could stay
-    unseen. Each message names the part."""
+    """Reasons prepare_template and the upload refuse a package: kinds of
+    content the filling engine never reads (tracked changes, comments,
+    notes, inline strings, custom document properties), where a past
+    student's data could stay unseen. Each message names the part."""
     problems = []
     for name in sorted(parts):
         if not is_xml(name):
@@ -96,6 +102,15 @@ def blockers(parts):
             problems.append(f"{shown(name)}: the workbook has cell comments. Delete them in Excel.")
         if name.startswith("xl/worksheets/") and _INLINE_STRING.search(xml):
             problems.append(f"{shown(name)} has inline strings, which the filling engine does not read.")
+        # XML has no NUL character, so taking them out hides nothing, and a
+        # part written as UTF-16 is then read like any other.
+        if name.lower() == _CUSTOM_PROPERTIES_PART and _CUSTOM_PROPERTY.search(
+            parts[name].replace(b"\x00", b"").decode("utf-8", "replace")
+        ):
+            problems.append(
+                f"{shown(name)}: the file has custom document properties, "
+                "which have to be removed in Word or Excel before it can be used."
+            )
     return problems
 
 

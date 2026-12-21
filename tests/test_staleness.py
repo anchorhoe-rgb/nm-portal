@@ -6,8 +6,10 @@ from django.utils import timezone
 
 from accounts.models import User
 from audit.models import AuditLog
+from cases.models import BankAccount, Business, Person
 from documents import staleness, workflow
-from documents.models import Document, GeneratedFile
+from documents.fieldlist import validate_field_list
+from documents.models import Document, DocumentType, GeneratedFile, Variant
 from documents.staleness import reads, record_changed
 
 from .factories import add_template, make_case, personal_record, staff, translator
@@ -36,6 +38,17 @@ def test_a_field_list_reads_the_columns_behind_its_paths():
 
     assert {"person.name_en", "person.birth_date", "person.added", "person.sort_order"} <= tokens
     assert "student.passport_number" not in tokens
+
+
+def test_a_typed_field_compared_with_the_record_reads_that_column():
+    compared = {"name": "holder_passport", "label": "Passport", "type": "text", "required": False,
+                "source": {"kind": "typed", "compare": "student.passport_number"}}
+    only_typed = {"name": "issue_date", "label": "Date of issue", "type": "date", "required": False,
+                  "source": {"kind": "typed"}}
+
+    assert validate_field_list([compared, only_typed]) == []
+    assert reads([compared, only_typed]) == {"student.passport_number"}
+    assert reads([only_typed]) == frozenset()
 
 
 def test_a_change_the_document_prints_reopens_it(approved):
@@ -106,6 +119,10 @@ def signed_in(client):
     return client
 
 
+def case_url(student):
+    return reverse("cases:student_detail", args=[student.pk])
+
+
 def test_editing_a_person_on_the_case_record_reopens_the_document(signed_in, approved):
     student = approved.student
     father = student.people.get(role="father")
@@ -124,13 +141,15 @@ def test_saving_a_person_without_changes_leaves_the_document_alone(signed_in, ap
     student = approved.student
     father = student.people.get(role="father")
 
-    signed_in.post(
+    response = signed_in.post(
         reverse("cases:child_edit", args=[student.pk, "person", father.pk]),
         {"role": "father", "name_en": "TEST PERSON TWO", "is_sponsor": "on", "gender": "male",
          "birth_date": "1969-02-11", "marital_status": "married", "occupation": "Office worker",
          "national_id": "12/TESTAB(N)123456", "sort_order": 1},
     )
 
+    # Redirected: the form was accepted, not shown again with an error.
+    assert (response.status_code, response.url) == (302, case_url(student))
     assert state(approved) == ("approved", False)
 
 
@@ -153,16 +172,24 @@ def test_changes_that_are_not_printed_leave_the_document_alone(signed_in, approv
     student = approved.student
     expiry = timezone.localdate() + datetime.timedelta(days=3000)
 
-    signed_in.post(
+    edited = signed_in.post(
         reverse("cases:student_edit", args=[student.pk]),
         {"intake": "2027-10", "status": "active", "passport_number": "MT000002",
          "passport_expiry_date": expiry.isoformat()},
     )
-    signed_in.post(
+    added = signed_in.post(
         reverse("cases:child_add", args=[student.pk, "bank"]),
         {"person": student.people.get(role="father").pk, "bank": "Test Bank", "account_number": "0001"},
     )
 
+    # Both were accepted and saved, so it is the saved change that left the document alone.
+    assert (edited.status_code, edited.url) == (302, case_url(student))
+    assert (added.status_code, added.url) == (302, case_url(student))
+    student.refresh_from_db()
+    assert (student.intake, student.passport_number, student.passport_expiry_date) == (
+        "2027-10", "MT000002", expiry
+    )
+    assert BankAccount.objects.filter(person__student=student, bank="Test Bank").count() == 1
     assert state(approved) == ("approved", False)
 
 
@@ -170,6 +197,114 @@ def test_resetting_the_family_order_reopens_the_document(signed_in, approved):
     signed_in.post(reverse("cases:family_order_reset", args=[approved.student.pk]))
 
     assert state(approved) == ("entered", True)
+
+
+# --- documents that print the student's own record, or a business ---
+
+
+def approved_paper(student, tmp_path, path, **subject):
+    """An approved made-up translation with one generated file, whose one
+    field prints the record path `path`."""
+    kind = DocumentType.objects.create(code="test-paper", name="Test paper", kind="translation")
+    variant = Variant.objects.create(
+        document_type=kind, name="standard",
+        field_list=[{"name": "printed", "label": "Printed", "type": "text", "required": False,
+                     "source": {"kind": "record", "path": path}}],
+    )
+    document = Document.objects.create(student=student, document_type=kind, variant=variant, **subject)
+    template = add_template(variant, tmp_path, para("{{printed}}"))
+    workflow.approve(document, translator())
+    GeneratedFile.objects.create(document=document, template=template, office_file="x.docx")
+    return document
+
+
+def withdrawals(document):
+    return list(AuditLog.objects.filter(document=document, action="update").values_list("detail", flat=True))
+
+
+def test_editing_the_students_own_record_reopens_a_document_that_prints_it(signed_in, tmp_path):
+    student = make_case()
+    document = approved_paper(student, tmp_path, "student.passport_number")
+
+    response = signed_in.post(
+        reverse("cases:student_edit", args=[student.pk]),
+        {"intake": student.intake, "status": student.status, "passport_number": "MT000002",
+         "passport_expiry_date": student.passport_expiry_date.isoformat()},
+    )
+
+    assert (response.status_code, response.url) == (302, case_url(student))
+    student.refresh_from_db()
+    assert student.passport_number == "MT000002"
+    assert state(document) == ("entered", True)
+    assert withdrawals(document) == ["approval withdrawn: student.passport_number"]
+
+
+def business_paper(tmp_path):
+    """A made-up business of the father, and an approved paper that prints its name."""
+    student = make_case()
+    father = student.people.get(role="father")
+    business = Business.objects.create(person=father, name="Test Trading One")
+    document = approved_paper(student, tmp_path, "subject_business.name", subject_business=business)
+    return student, father, business, document
+
+
+def test_editing_a_business_reopens_a_document_that_prints_it(signed_in, tmp_path):
+    student, father, business, document = business_paper(tmp_path)
+
+    response = signed_in.post(
+        reverse("cases:child_edit", args=[student.pk, "business", business.pk]),
+        {"person": father.pk, "name": "Test Trading Two"},
+    )
+
+    assert (response.status_code, response.url) == (302, case_url(student))
+    business.refresh_from_db()
+    assert business.name == "Test Trading Two"
+    assert state(document) == ("entered", True)
+    assert withdrawals(document) == ["approval withdrawn: business.name"]
+
+
+def test_deleting_a_business_reopens_a_document_that_prints_it(signed_in, tmp_path):
+    student, father, business, document = business_paper(tmp_path)
+
+    response = signed_in.post(reverse("cases:child_delete", args=[student.pk, "business", business.pk]))
+
+    assert (response.status_code, response.url) == (302, case_url(student))
+    assert not Business.objects.filter(pk=business.pk).exists()
+    assert state(document) == ("entered", True)
+    assert document.subject_business is None
+    assert withdrawals(document) == ["approval withdrawn: business.deleted"]
+
+
+# --- a record edit and the reopening it causes are kept or undone together ---
+
+
+def test_an_edit_is_rolled_back_when_reopening_the_document_fails(signed_in, approved, monkeypatch):
+    student = approved.student
+    father = student.people.get(role="father")
+    rows_before = AuditLog.objects.count()
+    asked = []
+
+    def failing_reopen(document):
+        # By now the view has saved the person and written its audit row.
+        asked.append(Person.objects.get(pk=father.pk).occupation)
+        raise RuntimeError("made up: the document could not be reopened")
+
+    monkeypatch.setattr(staleness, "reopen", failing_reopen)
+
+    with pytest.raises(RuntimeError, match="made up"):
+        signed_in.post(
+            reverse("cases:child_edit", args=[student.pk, "person", father.pk]),
+            {"role": "father", "name_en": "TEST PERSON TWO", "is_sponsor": "on", "gender": "male",
+             "birth_date": "1969-02-11", "marital_status": "married", "occupation": "Tailor",
+             "national_id": "12/TESTAB(N)123456", "sort_order": 1},
+        )
+
+    assert asked == ["Tailor"]
+    father.refresh_from_db()
+    assert father.occupation == "Office worker"
+    assert AuditLog.objects.count() == rows_before
+    assert state(approved) == ("approved", False)
+    assert approved.approved_by is not None
 
 
 # --- what a person edit says has changed ---

@@ -2,8 +2,15 @@ import pytest
 
 from documents.filling.validate import validate_template
 
-from .office import FIELDS, make_docx, make_xlsx, para, row, table
-from .test_inspect import BLOCKED_EXCEL, BLOCKED_WORD
+from .office import CUSTOM_PART, FIELDS, make_docx, make_xlsx, para, row, table
+from .test_inspect import (
+    BLOCKED_EXCEL,
+    BLOCKED_WORD,
+    CUSTOM_REFUSAL,
+    WITH_PROPERTIES,
+    WITH_PROPERTIES_IDS,
+    WITHOUT_PROPERTIES,
+)
 
 GOOD = (
     para("{{applicant_name}} {{birth_date|year}} {{issue_date|jp_date}} {{translator_name}}")
@@ -194,3 +201,25 @@ def test_a_repeating_row_is_not_held_to_the_rule_for_numbered_rows(tmp_path):
 
     assert validate_template(alone, "alone.docx", FIELDS).errors == []
     assert validate_template(beside, "beside.docx", FIELDS).errors == []
+
+
+# --- custom document properties ---
+
+
+@pytest.mark.parametrize("content", WITH_PROPERTIES, ids=WITH_PROPERTIES_IDS)
+def test_a_template_with_custom_document_properties_is_refused(tmp_path, content):
+    # Word or Excel may have saved the file again since it was prepared.
+    word = make_docx(tmp_path / "t.docx", para("{{applicant_name}}"), extra={CUSTOM_PART: content})
+    excel = make_xlsx(tmp_path / "t.xlsx", ["{{applicant_name}}"], {"A1": 0}, extra={CUSTOM_PART: content})
+
+    assert validate_template(word, "t.docx", FIELDS).errors == [CUSTOM_REFUSAL]
+    assert validate_template(excel, "t.xlsx", FIELDS).errors == [CUSTOM_REFUSAL]
+
+
+@pytest.mark.parametrize("content", WITHOUT_PROPERTIES)
+def test_a_template_whose_custom_properties_part_holds_none_passes(tmp_path, content):
+    word = make_docx(tmp_path / "t.docx", para("{{applicant_name}}"), extra={CUSTOM_PART: content})
+    excel = make_xlsx(tmp_path / "t.xlsx", ["{{applicant_name}}"], {"A1": 0}, extra={CUSTOM_PART: content})
+
+    assert validate_template(word, "t.docx", FIELDS).ok
+    assert validate_template(excel, "t.xlsx", FIELDS).ok

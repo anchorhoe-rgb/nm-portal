@@ -7,8 +7,16 @@ from documents.filling.inspect import sha256_of
 from documents.filling.recipe import RecipeError, prepare
 from documents.management.commands.prepare_template import Command
 
-from .office import make_docx, make_xlsx, para, read_part, text_of
-from .test_inspect import BLOCKED_EXCEL, BLOCKED_WORD, BODY
+from .office import CUSTOM_PART, custom_properties_xml, make_docx, make_xlsx, para, read_part, text_of
+from .test_inspect import (
+    BLOCKED_EXCEL,
+    BLOCKED_WORD,
+    BODY,
+    CUSTOM_REFUSAL,
+    WITH_PROPERTIES,
+    WITH_PROPERTIES_IDS,
+    WITHOUT_PROPERTIES,
+)
 
 
 def word_recipe(src, operations):
@@ -589,4 +597,100 @@ def test_rows_are_not_changed_in_a_part_with_a_table_inside_a_table(tmp_path):
 
     text_only = {"op": "set_text", "part": "word/document.xml", "index": 0, "text": "{{applicant_name}}"}
     prepare(src, word_recipe(src, [text_only]), out)
+    assert out.exists()
+
+
+# --- custom document properties ---
+
+CANNOT_BE_USED = f"This file cannot be used as a template. {CUSTOM_REFUSAL}"
+
+
+@pytest.mark.parametrize("content", WITH_PROPERTIES, ids=WITH_PROPERTIES_IDS)
+def test_a_file_with_custom_document_properties_is_refused(tmp_path, content):
+    word = make_docx(tmp_path / "in.docx", BODY, extra={CUSTOM_PART: content})
+    excel = make_xlsx(tmp_path / "in.xlsx", ["OLD NAME"], {"A1": 0}, extra={CUSTOM_PART: content})
+
+    for src, out in ((word, tmp_path / "out.docx"), (excel, tmp_path / "out.xlsx")):
+        with pytest.raises(RecipeError) as refusal:
+            prepare(src, word_recipe(src, []), out)
+
+        assert str(refusal.value) == CANNOT_BE_USED
+        assert not out.exists()
+
+
+def test_the_command_refuses_custom_document_properties_without_repeating_them(tmp_path, capsys):
+    src = make_docx(tmp_path / "in.docx", para("OLD NAME"), extra={CUSTOM_PART: custom_properties_xml("OLD PROPERTY")})
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(json.dumps(word_recipe(src, [
+        {"op": "set_text", "part": "word/document.xml", "index": 0, "text": "{{applicant_name}}"},
+    ])), encoding="utf-8")
+    out = tmp_path / "out.docx"
+
+    with pytest.raises(CommandError) as error:
+        call_command("prepare_template", str(src), str(recipe), str(out))
+
+    assert str(error.value) == CANNOT_BE_USED
+    assert "OLD" not in "".join(capsys.readouterr())
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("content", WITHOUT_PROPERTIES)
+def test_a_custom_properties_part_with_no_property_is_kept_as_it_is(tmp_path, content):
+    src, recipe = _plain(tmp_path)
+    src = make_docx(src, para("OLD NAME"), extra={CUSTOM_PART: content})
+    recipe["source_sha256"] = sha256_of(src)
+    out = tmp_path / "out.docx"
+
+    prepare(src, recipe, out)
+
+    assert read_part(out, CUSTOM_PART) == read_part(src, CUSTOM_PART)
+    assert "{{applicant_name}}" in text_of(out, "word/document.xml")
+
+
+# --- numbered rows ---
+
+
+def numbered_rows(tmp_path, *texts):
+    """A file with one text for each of `texts`, and a recipe that sets them."""
+    src = make_docx(tmp_path / "in.docx", "".join(para("OLD NAME") for _ in texts))
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(json.dumps(word_recipe(src, [
+        {"op": "set_text", "part": "word/document.xml", "index": index, "text": text}
+        for index, text in enumerate(texts)
+    ])), encoding="utf-8")
+    return src, recipe, tmp_path / "out.docx"
+
+
+@pytest.mark.parametrize(
+    "texts, problems",
+    [
+        (["{{family.1.name_en}}", "{{family.3.name_en}}"], "The numbered rows of family have no row 2."),
+        (
+            ["{{family.1.name_en}} {{family.1.birth_date|ymd_slash}}", "{{family.2.name_en}}"],
+            "Row 2 of family has no placeholder for birth_date, which other rows of the group have.",
+        ),
+    ],
+    ids=["rows 1 and 3", "a row with a field missing"],
+)
+def test_a_recipe_that_would_leave_a_numbered_row_or_field_out_is_not_written(tmp_path, texts, problems):
+    # The upload would refuse such a template, so it is not produced.
+    src, recipe, out = numbered_rows(tmp_path, *texts)
+
+    with pytest.raises(CommandError) as error:
+        call_command("prepare_template", str(src), str(recipe), str(out))
+
+    assert str(error.value) == (
+        "The prepared file would have these problems, so nothing was written. " + problems
+    )
+    assert not out.exists()
+
+
+def test_a_recipe_with_consistent_numbered_rows_is_written(tmp_path, capsys):
+    src, recipe, out = numbered_rows(tmp_path, "{{family.1.name_en}}", "{{family.2.name_en}}")
+
+    call_command("prepare_template", str(src), str(recipe), str(out))
+
+    assert capsys.readouterr().out.splitlines()[:3] == [
+        "Wrote the template with 2 different placeholders:", "  family.1.name_en", "  family.2.name_en",
+    ]
     assert out.exists()

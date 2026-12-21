@@ -22,7 +22,8 @@ subject, keywords, description, category, company and manager are blanked
 in the document properties, and the folder path Excel saved in the
 workbook is removed. And a file with content the
 filling engine never reads (tracked changes, comments, notes, inline
-strings) is refused, because a past student's data could stay in it unseen.
+strings, custom document properties) is refused, because a past student's
+data could stay in it unseen.
 """
 
 import os

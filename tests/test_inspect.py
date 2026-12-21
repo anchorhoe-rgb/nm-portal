@@ -7,7 +7,7 @@ from documents.filling.inspect import blockers, describe, sha256_of, shown, text
 from documents.filling.package import NotOffice
 from documents.management.commands.inspect_template import Command
 
-from .office import make_docx, make_xlsx, para, row, table
+from .office import CUSTOM_PART, custom_properties_xml, make_docx, make_xlsx, para, row, table
 
 EMPTY_CELL = "<w:tc><w:p w:rsidR=\"001\"/></w:tc>"
 BODY = (
@@ -41,6 +41,22 @@ BLOCKED_EXCEL = [
      '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>typed in place</t></is></c></row></sheetData></worksheet>',
      "inline strings"),
 ]
+CUSTOM_REFUSAL = (
+    "docProps/custom.xml: the file has custom document properties, "
+    "which have to be removed in Word or Excel before it can be used."
+)
+_ONE_PROPERTY = custom_properties_xml("OLD PROPERTY")
+# Each of these is a custom properties part that holds a property.
+WITH_PROPERTIES = [
+    _ONE_PROPERTY,
+    custom_properties_xml("OLD PROPERTY", "OLD PROPERTY TWO"),
+    _ONE_PROPERTY.replace("<property", "<op:property").replace("</property", "</op:property"),
+    '<Properties><property name="OLD PROPERTY"/></Properties>',
+    _ONE_PROPERTY.encode("utf-16"),
+]
+WITH_PROPERTIES_IDS = ["one", "two", "with a prefix", "with no value", "written as UTF-16"]
+# And each of these holds none.
+WITHOUT_PROPERTIES = [custom_properties_xml(), "<Properties/>", "<Properties>\n</Properties>"]
 
 
 def test_inspect_lists_structure_without_any_text(tmp_path):
@@ -320,3 +336,50 @@ def test_a_text_cell_with_an_absurd_position_is_not_read_as_a_number(tmp_path):
     xlsx = make_xlsx(tmp_path / "in.xlsx", ["x"], {"A1": 0}, extra={"xl/worksheets/sheet1.xml": sheet})
 
     assert "xl/worksheets/sheet1.xml cell A1: a text cell the portal cannot read" in describe(xlsx)
+
+
+# --- custom document properties ---
+
+
+def refused_lines(path):
+    return [line for line in describe(path) if line.startswith("refused: ")]
+
+
+@pytest.mark.parametrize("content", WITH_PROPERTIES, ids=WITH_PROPERTIES_IDS)
+def test_custom_document_properties_are_reported(tmp_path, content):
+    docx = make_docx(tmp_path / "in.docx", BODY, extra={CUSTOM_PART: content})
+    xlsx = make_xlsx(tmp_path / "in.xlsx", ["OLD NAME"], {"A1": 0}, extra={CUSTOM_PART: content})
+
+    assert refused_lines(docx) == [f"refused: {CUSTOM_REFUSAL}"]
+    assert refused_lines(xlsx) == [f"refused: {CUSTOM_REFUSAL}"]
+    # Neither a property's name nor its value is printed.
+    assert "OLD" not in "\n".join(describe(docx) + describe(xlsx))
+    assert any(line.startswith(f"part {CUSTOM_PART}: ") for line in describe(docx))
+
+
+@pytest.mark.parametrize("content", WITHOUT_PROPERTIES)
+def test_a_custom_properties_part_that_holds_no_property_is_not_refused(tmp_path, content):
+    docx = make_docx(tmp_path / "in.docx", BODY, extra={CUSTOM_PART: content})
+    xlsx = make_xlsx(tmp_path / "in.xlsx", ["OLD NAME"], {"A1": 0}, extra={CUSTOM_PART: content})
+
+    assert refused_lines(docx) == [] and refused_lines(xlsx) == []
+
+
+def test_only_the_custom_properties_part_is_read_for_properties():
+    # The same word in another part is that part's own business.
+    assert blockers({"docProps/app.xml": b"<Properties><property/></Properties>"}) == []
+    assert blockers({CUSTOM_PART: _ONE_PROPERTY.encode()}) == [CUSTOM_REFUSAL]
+    # Office reads a part's name whatever its capitals.
+    assert blockers({"docProps/Custom.xml": _ONE_PROPERTY.encode()}) == [
+        CUSTOM_REFUSAL.replace("custom.xml", "Custom.xml")
+    ]
+
+
+def test_the_command_shows_custom_properties_as_refused_without_their_text(tmp_path, capsys):
+    src = make_docx(tmp_path / "in.docx", BODY, extra={CUSTOM_PART: _ONE_PROPERTY})
+
+    call_command("inspect_template", str(src))
+
+    printed = capsys.readouterr().out
+    assert f"refused: {CUSTOM_REFUSAL}" in printed.splitlines()
+    assert "OLD" not in printed
