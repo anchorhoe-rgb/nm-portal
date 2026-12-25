@@ -24,11 +24,15 @@ def default_order(people):
 
 
 def apply_default_order(student):
-    """Number the family 1..n in default order. The student keeps 0."""
+    """Number the family 1..n in default order. The student keeps 0.
+    Returns True when someone's position changed."""
+    moved = False
     for position, person in enumerate(default_order(student.people.all()), start=1):
         if person.sort_order != position:
             person.sort_order = position
             person.save(update_fields=["sort_order"])
+            moved = True
+    return moved
 
 
 def place_new_person(student, person):

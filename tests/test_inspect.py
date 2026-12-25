@@ -7,7 +7,7 @@ from documents.filling.inspect import blockers, describe, sha256_of, shown, text
 from documents.filling.package import NotOffice
 from documents.management.commands.inspect_template import Command
 
-from .office import make_docx, make_xlsx, para, row, table
+from .office import C_NS, CUSTOM_PART, custom_properties_xml, make_docx, make_xlsx, para, row, table
 
 EMPTY_CELL = "<w:tc><w:p w:rsidR=\"001\"/></w:tc>"
 BODY = (
@@ -41,6 +41,22 @@ BLOCKED_EXCEL = [
      '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>typed in place</t></is></c></row></sheetData></worksheet>',
      "inline strings"),
 ]
+CUSTOM_REFUSAL = (
+    "docProps/custom.xml: the file has custom document properties, "
+    "which have to be removed in Word or Excel before it can be used."
+)
+_ONE_PROPERTY = custom_properties_xml("OLD PROPERTY")
+# Each of these is a custom properties part that holds a property.
+WITH_PROPERTIES = [
+    _ONE_PROPERTY,
+    custom_properties_xml("OLD PROPERTY", "OLD PROPERTY TWO"),
+    _ONE_PROPERTY.replace("<property", "<op:property").replace("</property", "</op:property"),
+    '<Properties><property name="OLD PROPERTY"/></Properties>',
+    _ONE_PROPERTY.encode("utf-16"),
+]
+WITH_PROPERTIES_IDS = ["one", "two", "with a prefix", "with no value", "written as UTF-16"]
+# And each of these holds none.
+WITHOUT_PROPERTIES = [custom_properties_xml(), "<Properties/>", "<Properties>\n</Properties>"]
 
 
 def test_inspect_lists_structure_without_any_text(tmp_path):
@@ -320,3 +336,247 @@ def test_a_text_cell_with_an_absurd_position_is_not_read_as_a_number(tmp_path):
     xlsx = make_xlsx(tmp_path / "in.xlsx", ["x"], {"A1": 0}, extra={"xl/worksheets/sheet1.xml": sheet})
 
     assert "xl/worksheets/sheet1.xml cell A1: a text cell the portal cannot read" in describe(xlsx)
+
+
+# --- custom document properties ---
+
+
+def refused_lines(path):
+    return [line for line in describe(path) if line.startswith("refused: ")]
+
+
+@pytest.mark.parametrize("content", WITH_PROPERTIES, ids=WITH_PROPERTIES_IDS)
+def test_custom_document_properties_are_reported(tmp_path, content):
+    docx = make_docx(tmp_path / "in.docx", BODY, extra={CUSTOM_PART: content})
+    xlsx = make_xlsx(tmp_path / "in.xlsx", ["OLD NAME"], {"A1": 0}, extra={CUSTOM_PART: content})
+
+    assert refused_lines(docx) == [f"refused: {CUSTOM_REFUSAL}"]
+    assert refused_lines(xlsx) == [f"refused: {CUSTOM_REFUSAL}"]
+    # Neither a property's name nor its value is printed.
+    assert "OLD" not in "\n".join(describe(docx) + describe(xlsx))
+    assert any(line.startswith(f"part {CUSTOM_PART}: ") for line in describe(docx))
+
+
+@pytest.mark.parametrize("content", WITHOUT_PROPERTIES)
+def test_a_custom_properties_part_that_holds_no_property_is_not_refused(tmp_path, content):
+    docx = make_docx(tmp_path / "in.docx", BODY, extra={CUSTOM_PART: content})
+    xlsx = make_xlsx(tmp_path / "in.xlsx", ["OLD NAME"], {"A1": 0}, extra={CUSTOM_PART: content})
+
+    assert refused_lines(docx) == [] and refused_lines(xlsx) == []
+
+
+def test_only_the_custom_properties_part_is_read_for_properties():
+    # The same word in another part is that part's own business.
+    assert blockers({"docProps/app.xml": b"<Properties><property/></Properties>"}) == []
+    assert blockers({CUSTOM_PART: _ONE_PROPERTY.encode()}) == [CUSTOM_REFUSAL]
+    # Office reads a part's name whatever its capitals.
+    assert blockers({"docProps/Custom.xml": _ONE_PROPERTY.encode()}) == [
+        CUSTOM_REFUSAL.replace("custom.xml", "Custom.xml")
+    ]
+
+
+def test_the_command_shows_custom_properties_as_refused_without_their_text(tmp_path, capsys):
+    src = make_docx(tmp_path / "in.docx", BODY, extra={CUSTOM_PART: _ONE_PROPERTY})
+
+    call_command("inspect_template", str(src))
+
+    printed = capsys.readouterr().out
+    assert f"refused: {CUSTOM_REFUSAL}" in printed.splitlines()
+    assert "OLD" not in printed
+
+
+# --- custom document properties under another name ---
+
+STRICT_C_NS = "http://purl.oclc.org/ooxml/officeDocument/customProperties"
+_STRICT_PROPERTY = _ONE_PROPERTY.replace(C_NS, STRICT_C_NS)
+# Word and LibreOffice find the part through a relationship, not by its
+# name: the first of these names is hidden, the second has no .xml ending.
+RELOCATED_PARTS = ["docProps/props9.xml", "docProps/custom2.bin"]
+RELOCATED_WITH_PROPERTIES = [
+    _ONE_PROPERTY,
+    _STRICT_PROPERTY,
+    _ONE_PROPERTY.replace("<property", "<op:property").replace("</property", "</op:property"),
+    _ONE_PROPERTY.encode("utf-16"),
+]
+RELOCATED_IDS = ["transitional", "strict", "with a prefix", "written as UTF-16"]
+# Parts that name the custom properties part without being one.
+ROOT_RELATIONSHIPS = (
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    '<Relationship Id="rId4" Target="docProps/custom.xml" '
+    'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties"/>'
+    '<Relationship Id="rId5" Target="docProps/custom.xml" '
+    'Type="http://purl.oclc.org/ooxml/officeDocument/relationships/customProperties"/>'
+    "</Relationships>"
+)
+CONTENT_TYPES = (
+    '<Types><Override PartName="/docProps/custom.xml" '
+    'ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>'
+    '<property name="not a document property"/></Types>'
+)
+
+
+def custom_refusal(name):
+    return CUSTOM_REFUSAL.replace(CUSTOM_PART, shown(name))
+
+
+def as_bytes(content):
+    return content if isinstance(content, bytes) else content.encode()
+
+
+@pytest.mark.parametrize("name", RELOCATED_PARTS)
+@pytest.mark.parametrize("content", RELOCATED_WITH_PROPERTIES, ids=RELOCATED_IDS)
+def test_custom_properties_under_another_name_are_refused(tmp_path, name, content):
+    assert blockers({name: as_bytes(content)}) == [custom_refusal(name)]
+
+    docx = make_docx(tmp_path / "in.docx", BODY, extra={name: content})
+    xlsx = make_xlsx(tmp_path / "in.xlsx", ["OLD NAME"], {"A1": 0}, extra={name: content})
+
+    assert refused_lines(docx) == [f"refused: {custom_refusal(name)}"]
+    assert refused_lines(xlsx) == [f"refused: {custom_refusal(name)}"]
+    assert "OLD" not in "\n".join(describe(docx) + describe(xlsx))
+
+
+def test_the_refusal_of_a_relocated_part_names_it_only_as_shown():
+    assert custom_refusal("docProps/props9.xml").startswith("[name not shown]: the file has custom")
+    assert custom_refusal("docProps/custom2.bin").startswith("docProps/custom2.bin: the file has custom")
+
+
+@pytest.mark.parametrize("name", RELOCATED_PARTS)
+@pytest.mark.parametrize(
+    "content",
+    [custom_properties_xml(), custom_properties_xml().replace(C_NS, STRICT_C_NS), custom_properties_xml().encode("utf-16")],
+)
+def test_a_relocated_custom_properties_part_that_holds_no_property_is_not_refused(name, content):
+    assert blockers({name: as_bytes(content)}) == []
+
+
+def test_parts_that_only_point_at_the_custom_properties_part_are_not_refused():
+    assert blockers({"_rels/.rels": ROOT_RELATIONSHIPS.encode(), "[Content_Types].xml": CONTENT_TYPES.encode()}) == []
+
+
+def test_a_part_under_the_usual_name_and_one_under_another_are_both_reported():
+    parts = {CUSTOM_PART: _ONE_PROPERTY.encode(), "docProps/custom2.bin": _STRICT_PROPERTY.encode()}
+
+    assert blockers(parts) == [CUSTOM_REFUSAL, custom_refusal("docProps/custom2.bin")]
+
+
+# --- a preview picture of the first page ---
+
+THUMBNAIL_WORDS = (
+    ": the file was saved with a preview picture, which has to be removed before it can "
+    'be used (in Word: File, Info, Properties, Advanced Properties, untick "Save Thumbnails '
+    'for All Word Documents", then save).'
+)
+THUMBNAIL_NAMES = [
+    "docProps/thumbnail.jpeg",
+    "docProps/thumbnail.emf",
+    "docProps/Thumbnail.WMF",
+    "DOCPROPS/THUMBNAIL.PNG",
+    "docProps/thumbnail.xml",
+    "docProps/thumbnail",
+]
+THUMBNAIL_TYPE = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail"
+STRICT_THUMBNAIL_TYPE = "http://purl.oclc.org/ooxml/officeDocument/relationships/metadata/thumbnail"
+PICTURE = b"\xff\xd8 made-up picture"
+
+
+def thumbnail_refusal(name):
+    return shown(name) + THUMBNAIL_WORDS
+
+
+def root_relationships(*relationships):
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + "".join(relationships)
+        + "</Relationships>"
+    )
+
+
+# Each of these root relationships points at word/media/image7.jpeg as the thumbnail.
+THUMBNAIL_RELATIONSHIPS = [
+    f'<Relationship Id="rId2" Type="{THUMBNAIL_TYPE}" Target="word/media/image7.jpeg"/>',
+    f'<Relationship Target="/word/media/image7.jpeg" Id="rId2" Type="{THUMBNAIL_TYPE}" />',
+    f"<Relationship Id='rId2' Type='{THUMBNAIL_TYPE}' Target='word/media/image7.jpeg'/>",
+    f'<Relationship Id="rId2" Type="{STRICT_THUMBNAIL_TYPE}" Target="word/media/image7.jpeg"/>',
+    f'<pr:Relationship Id="rId2" Type="{THUMBNAIL_TYPE}" Target="word/media/../media/Image7.JPEG"/>',
+    f'<Relationship Id="rId2"\n Type="{THUMBNAIL_TYPE}"\n Target="word/media/image%37.jpeg"></Relationship>',
+]
+THUMBNAIL_RELATIONSHIP_IDS = [
+    "plain", "leading slash and another order", "single quotes", "strict", "prefix, dots and capitals",
+    "line breaks and an escaped character",
+]
+
+
+@pytest.mark.parametrize("name", THUMBNAIL_NAMES)
+def test_a_preview_picture_is_refused(tmp_path, name):
+    assert blockers({name: PICTURE}) == [thumbnail_refusal(name)]
+
+    docx = make_docx(tmp_path / "in.docx", BODY, extra={name: PICTURE})
+    xlsx = make_xlsx(tmp_path / "in.xlsx", ["OLD NAME"], {"A1": 0}, extra={name: PICTURE})
+
+    assert refused_lines(docx) == [f"refused: {name}{THUMBNAIL_WORDS}"]
+    assert refused_lines(xlsx) == [f"refused: {name}{THUMBNAIL_WORDS}"]
+
+
+@pytest.mark.parametrize("relationship", THUMBNAIL_RELATIONSHIPS, ids=THUMBNAIL_RELATIONSHIP_IDS)
+def test_a_preview_picture_under_another_name_is_refused(relationship):
+    parts = {"_rels/.rels": root_relationships(relationship).encode(), "word/media/image7.jpeg": PICTURE}
+
+    assert blockers(parts) == [thumbnail_refusal("word/media/image7.jpeg")]
+
+
+def test_a_preview_picture_under_a_name_office_did_not_make_up_is_refused_without_the_name(tmp_path):
+    relationship = f'<Relationship Id="rId2" Type="{THUMBNAIL_TYPE}" Target="docProps/{MARKER}.jpeg"/>'
+    extra = {"_rels/.rels": root_relationships(relationship).encode("utf-16"), f"docProps/{MARKER}.jpeg": PICTURE}
+    docx = make_docx(tmp_path / "in.docx", BODY, extra=extra)
+
+    assert refused_lines(docx) == [f"refused: [name not shown]{THUMBNAIL_WORDS}"]
+    assert MARKER not in "\n".join(describe(docx))
+
+
+def test_a_preview_picture_found_by_name_and_by_relationship_is_reported_once():
+    relationship = f'<Relationship Id="rId2" Type="{THUMBNAIL_TYPE}" Target="docProps/thumbnail.jpeg"/>'
+    parts = {"_rels/.rels": root_relationships(relationship).encode(), "docProps/thumbnail.jpeg": PICTURE}
+
+    assert blockers(parts) == [thumbnail_refusal("docProps/thumbnail.jpeg")]
+
+
+@pytest.mark.parametrize(
+    "relationship",
+    [
+        # Another kind of relationship to a picture.
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+        'Target="word/media/image7.jpeg"/>',
+        # A thumbnail kept outside the file: no part of the file is one.
+        f'<Relationship Id="rId2" Type="{THUMBNAIL_TYPE}" Target="word/media/image7.jpeg" TargetMode="External"/>',
+        # A relationship to a part the file does not have.
+        f'<Relationship Id="rId2" Type="{THUMBNAIL_TYPE}" Target="word/media/image8.jpeg"/>',
+    ],
+    ids=["another type", "external", "no such part"],
+)
+def test_root_relationships_that_point_at_no_preview_picture_refuse_nothing(relationship):
+    parts = {"_rels/.rels": root_relationships(relationship).encode(), "word/media/image7.jpeg": PICTURE}
+
+    assert blockers(parts) == []
+
+
+def test_only_the_root_relationships_and_the_preview_name_are_read_for_a_preview():
+    relationship = f'<Relationship Id="rId2" Type="{THUMBNAIL_TYPE}" Target="media/image7.jpeg"/>'
+    parts = {
+        "word/_rels/document.xml.rels": root_relationships(relationship).encode(),
+        "word/media/image7.jpeg": PICTURE,
+        "word/media/thumbnail.jpeg": PICTURE,
+    }
+
+    assert blockers(parts) == []
+
+
+def test_the_command_shows_a_preview_picture_as_refused(tmp_path, capsys):
+    src = make_docx(tmp_path / "in.docx", BODY, extra={"docProps/thumbnail.jpeg": PICTURE})
+
+    call_command("inspect_template", str(src))
+
+    printed = capsys.readouterr().out.splitlines()
+    assert f"refused: docProps/thumbnail.jpeg{THUMBNAIL_WORDS}" in printed
+    assert f"part docProps/thumbnail.jpeg: {len(PICTURE)} bytes" in printed

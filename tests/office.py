@@ -5,6 +5,9 @@ import zipfile
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 S_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+C_NS = "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
+VT_NS = "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"
+CUSTOM_PART = "docProps/custom.xml"
 BINARY = bytes(range(256))
 
 # A field list that exercises every kind of field.
@@ -52,6 +55,20 @@ def document_xml(body):
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         f'<w:document xmlns:w="{W_NS}"><w:body>{body}</w:body></w:document>'
+    )
+
+
+def custom_properties_xml(*names):
+    """The part Word and Excel keep custom document properties in, with
+    one made-up property for each name. With no name it holds none."""
+    properties = "".join(
+        f'<property fmtid="{{D5CDD505-2E9C-101B-9397-08002B2CF9AE}}" pid="{pid}" name="{name}">'
+        f"<vt:lpwstr>OLD VALUE {pid}</vt:lpwstr></property>"
+        for pid, name in enumerate(names, start=2)
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<Properties xmlns="{C_NS}" xmlns:vt="{VT_NS}">{properties}</Properties>'
     )
 
 

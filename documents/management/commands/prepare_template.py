@@ -6,6 +6,7 @@ from documents.filling.inspect import HIDDEN_NAME, shown
 from documents.filling.package import NotOffice, kind_of
 from documents.filling.recipe import RecipeError, prepare
 from documents.filling.scan import scan, structure_problems
+from documents.filling.validate import numbered_row_problems
 from documents.management.fixed_usage import FixedUsageCommand
 
 
@@ -57,7 +58,13 @@ class Command(FixedUsageCommand):
             # Scanned before the file is written: a file that cannot be
             # scanned is not left behind.
             scanned = scan(kind, parts)
-            problems = scanned.broken + structure_problems(kind, parts, scanned)
+            # The numbered-row rule is the upload's: a template it would
+            # refuse is not produced.
+            problems = (
+                scanned.broken
+                + structure_problems(kind, parts, scanned)
+                + numbered_row_problems(scanned)
+            )
             if problems:
                 raise RecipeError(
                     "The prepared file would have these problems, so nothing was written. "
@@ -82,5 +89,5 @@ class Command(FixedUsageCommand):
             self.stdout.write(f"  {key}")
         self.stdout.write(
             "Only what the recipe names was changed. This command does not report what else "
-            "the file still holds: check it with Inspect Document in Word or Excel."
+            "the file still holds: read it with inspect_template --show-text, and open it in Word or Excel."
         )
