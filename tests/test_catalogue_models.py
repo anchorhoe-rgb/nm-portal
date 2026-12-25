@@ -345,6 +345,9 @@ def test_the_stored_field_list_is_read_under_lock_from_the_variant_table_alone(c
     ]
     assert len(locked) == 1
     assert "JOIN" not in locked[0] and "documents_documenttype" not in locked[0]
+    if connection.features.has_select_for_update:
+        # PostgreSQL in CI proves the lock; SQLite has no row locks to ask for.
+        assert "FOR UPDATE" in locked[0]
 
 
 def test_a_new_variant_is_created_in_the_admin_and_withdraws_nothing(client, school_form, tmp_path):

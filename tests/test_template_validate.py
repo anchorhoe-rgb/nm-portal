@@ -7,9 +7,17 @@ from .test_inspect import (
     BLOCKED_EXCEL,
     BLOCKED_WORD,
     CUSTOM_REFUSAL,
+    PICTURE,
+    RELOCATED_IDS,
+    RELOCATED_PARTS,
+    RELOCATED_WITH_PROPERTIES,
+    THUMBNAIL_RELATIONSHIPS,
     WITH_PROPERTIES,
     WITH_PROPERTIES_IDS,
     WITHOUT_PROPERTIES,
+    custom_refusal,
+    root_relationships,
+    thumbnail_refusal,
 )
 
 GOOD = (
@@ -223,3 +231,35 @@ def test_a_template_whose_custom_properties_part_holds_none_passes(tmp_path, con
 
     assert validate_template(word, "t.docx", FIELDS).ok
     assert validate_template(excel, "t.xlsx", FIELDS).ok
+
+
+@pytest.mark.parametrize("name", RELOCATED_PARTS)
+@pytest.mark.parametrize("content", RELOCATED_WITH_PROPERTIES, ids=RELOCATED_IDS)
+def test_a_template_with_custom_document_properties_under_another_name_is_refused(tmp_path, name, content):
+    word = make_docx(tmp_path / "t.docx", para("{{applicant_name}}"), extra={name: content})
+    excel = make_xlsx(tmp_path / "t.xlsx", ["{{applicant_name}}"], {"A1": 0}, extra={name: content})
+
+    assert validate_template(word, "t.docx", FIELDS).errors == [custom_refusal(name)]
+    assert validate_template(excel, "t.xlsx", FIELDS).errors == [custom_refusal(name)]
+
+
+# --- a preview picture of the first page ---
+
+
+@pytest.mark.parametrize(
+    "extra, name",
+    [
+        ({"docProps/thumbnail.jpeg": PICTURE}, "docProps/thumbnail.jpeg"),
+        ({"docProps/Thumbnail.EMF": PICTURE}, "docProps/Thumbnail.EMF"),
+        ({"_rels/.rels": root_relationships(THUMBNAIL_RELATIONSHIPS[0]), "word/media/image7.jpeg": PICTURE},
+         "word/media/image7.jpeg"),
+    ],
+    ids=["by name", "by name in capitals", "by relationship"],
+)
+def test_a_template_saved_with_a_preview_picture_is_refused(tmp_path, extra, name):
+    # Word or Excel may have saved the file again since it was prepared.
+    word = make_docx(tmp_path / "t.docx", para("{{applicant_name}}"), extra=dict(extra))
+    excel = make_xlsx(tmp_path / "t.xlsx", ["{{applicant_name}}"], {"A1": 0}, extra=dict(extra))
+
+    assert validate_template(word, "t.docx", FIELDS).errors == [thumbnail_refusal(name)]
+    assert validate_template(excel, "t.xlsx", FIELDS).errors == [thumbnail_refusal(name)]

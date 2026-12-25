@@ -105,8 +105,9 @@ def validate_template(source, filename, field_list):
     The rules about what the fillers can fill are the engine's own, so a
     template accepted here is not refused for its structure later. Content
     the engine never reads (tracked changes, comments, notes, inline strings,
-    custom document properties) is refused here as prepare_template refuses
-    it: Word or Excel may have saved the file again since it was prepared."""
+    custom document properties, a preview picture) is refused here as
+    prepare_template refuses it: Word or Excel may have saved the file again
+    since it was prepared."""
     report = TemplateReport()
     try:
         kind = kind_of(filename)

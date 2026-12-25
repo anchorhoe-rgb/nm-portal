@@ -13,9 +13,18 @@ from .test_inspect import (
     BLOCKED_WORD,
     BODY,
     CUSTOM_REFUSAL,
+    PICTURE,
+    RELOCATED_IDS,
+    RELOCATED_PARTS,
+    RELOCATED_WITH_PROPERTIES,
+    THUMBNAIL_RELATIONSHIPS,
+    THUMBNAIL_TYPE,
     WITH_PROPERTIES,
     WITH_PROPERTIES_IDS,
     WITHOUT_PROPERTIES,
+    custom_refusal,
+    root_relationships,
+    thumbnail_refusal,
 )
 
 
@@ -645,6 +654,67 @@ def test_a_custom_properties_part_with_no_property_is_kept_as_it_is(tmp_path, co
 
     assert read_part(out, CUSTOM_PART) == read_part(src, CUSTOM_PART)
     assert "{{applicant_name}}" in text_of(out, "word/document.xml")
+
+
+@pytest.mark.parametrize("name", RELOCATED_PARTS)
+@pytest.mark.parametrize("content", RELOCATED_WITH_PROPERTIES, ids=RELOCATED_IDS)
+def test_a_file_with_custom_document_properties_under_another_name_is_refused(tmp_path, name, content):
+    word = make_docx(tmp_path / "in.docx", BODY, extra={name: content})
+    excel = make_xlsx(tmp_path / "in.xlsx", ["OLD NAME"], {"A1": 0}, extra={name: content})
+
+    for src, out in ((word, tmp_path / "out.docx"), (excel, tmp_path / "out.xlsx")):
+        with pytest.raises(RecipeError) as refusal:
+            prepare(src, word_recipe(src, []), out)
+
+        assert str(refusal.value) == f"This file cannot be used as a template. {custom_refusal(name)}"
+        assert not out.exists()
+
+
+# --- a preview picture of the first page ---
+
+# Each of these is a file saved with a preview picture: (parts, the part refused).
+WITH_A_PREVIEW = [
+    ({"docProps/thumbnail.jpeg": PICTURE}, "docProps/thumbnail.jpeg"),
+    ({"docProps/Thumbnail.EMF": PICTURE}, "docProps/Thumbnail.EMF"),
+    ({"_rels/.rels": root_relationships(THUMBNAIL_RELATIONSHIPS[0]), "word/media/image7.jpeg": PICTURE},
+     "word/media/image7.jpeg"),
+    ({"_rels/.rels": root_relationships(
+        f'<Relationship Id="rId2" Type="{THUMBNAIL_TYPE}" Target="docProps/cover.jpeg"/>'),
+      "docProps/cover.jpeg": PICTURE},
+     "docProps/cover.jpeg"),
+]
+WITH_A_PREVIEW_IDS = ["by name", "by name in capitals", "by relationship", "by relationship, name hidden"]
+
+
+@pytest.mark.parametrize("extra, name", WITH_A_PREVIEW, ids=WITH_A_PREVIEW_IDS)
+def test_a_file_saved_with_a_preview_picture_is_refused(tmp_path, extra, name):
+    word = make_docx(tmp_path / "in.docx", BODY, extra=dict(extra))
+    excel = make_xlsx(tmp_path / "in.xlsx", ["OLD NAME"], {"A1": 0}, extra=dict(extra))
+
+    for src, out in ((word, tmp_path / "out.docx"), (excel, tmp_path / "out.xlsx")):
+        with pytest.raises(RecipeError) as refusal:
+            prepare(src, word_recipe(src, []), out)
+
+        assert str(refusal.value) == f"This file cannot be used as a template. {thumbnail_refusal(name)}"
+        assert not out.exists()
+
+
+def test_the_command_refuses_a_preview_picture(tmp_path, capsys):
+    src = make_docx(tmp_path / "in.docx", para("OLD NAME"), extra={"docProps/thumbnail.jpeg": PICTURE})
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(json.dumps(word_recipe(src, [
+        {"op": "set_text", "part": "word/document.xml", "index": 0, "text": "{{applicant_name}}"},
+    ])), encoding="utf-8")
+    out = tmp_path / "out.docx"
+
+    with pytest.raises(CommandError) as error:
+        call_command("prepare_template", str(src), str(recipe), str(out))
+
+    assert str(error.value) == (
+        f"This file cannot be used as a template. {thumbnail_refusal('docProps/thumbnail.jpeg')}"
+    )
+    assert "OLD" not in "".join(capsys.readouterr())
+    assert not out.exists()
 
 
 # --- numbered rows ---

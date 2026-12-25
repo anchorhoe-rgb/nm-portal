@@ -5,7 +5,10 @@ placeholders. The text itself, which in an unprepared template is a past
 student's data, is listed only when `show_text` is asked for."""
 
 import hashlib
+import posixpath
 import re
+from html import unescape
+from urllib.parse import unquote
 
 from .package import kind_of, read_package
 from .placeholders import (
@@ -34,7 +37,21 @@ _INLINE_STRING = re.compile(r"<is[ >]")
 # that staff or an add-in typed. The recipe copies the part as it is, and
 # LibreOffice can carry its content into a PDF.
 _CUSTOM_PROPERTIES_PART = "docprops/custom.xml"
+# Word and LibreOffice find that part through a relationship, not by its
+# name, so it is also known by what it is written in: the namespace of
+# custom properties, as Office writes it and as the Strict format does.
+_CUSTOM_PROPERTIES_NAMESPACES = (
+    b"http://schemas.openxmlformats.org/officeDocument/2006/custom-properties",
+    b"http://purl.oclc.org/ooxml/officeDocument/customProperties",
+)
 _CUSTOM_PROPERTY = re.compile(r"<(?:[\w.-]+:)?property[\s>/]")
+# A picture of the first page of whatever the file last held, which nothing
+# reads. Office names it docProps/thumbnail with the picture's ending; the
+# package's own relationships can point at one under any name.
+_THUMBNAIL_PART = re.compile(r"docprops/thumbnail(\.[^/]*)?")
+_ROOT_RELATIONSHIPS_PART = "_rels/.rels"
+_RELATIONSHIP = re.compile(r"<(?:[\w.-]+:)?Relationship\s[^>]*>")
+_THUMBNAIL_TYPE = "/metadata/thumbnail"
 _XML_NAMES = (".xml", ".rels", ".vml")
 # The words Word and Excel build part names from. A name made only of
 # these and digits says nothing about a person; any other name is hidden,
@@ -80,37 +97,84 @@ def text_node_count(xml):
     return len(_CHARACTER_DATA.findall(xml))
 
 
+def _attribute(tag, name):
+    """The value of one attribute of a tag, or None."""
+    found = re.search(rf"""\s{name}\s*=\s*(?:"([^"]*)"|'([^']*)')""", tag)
+    if found is None:
+        return None
+    return found.group(1) if found.group(1) is not None else found.group(2)
+
+
+def _thumbnail_parts(parts):
+    """The names of the parts that are a preview picture: by name, and by
+    a thumbnail relationship in the package's own relationships."""
+    by_lower_name = {name.lower(): name for name in parts}
+    found = {name for name in parts if _THUMBNAIL_PART.fullmatch(name.lower())}
+    for name in parts:
+        if name.lower() != _ROOT_RELATIONSHIPS_PART:
+            continue
+        # NUL characters are taken out as for custom properties below.
+        xml = parts[name].replace(b"\x00", b"").decode("utf-8", "replace")
+        for relationship in _RELATIONSHIP.finditer(xml):
+            tag = relationship.group(0)
+            type_, target = _attribute(tag, "Type"), _attribute(tag, "Target")
+            if type_ is None or target is None or not unescape(type_).strip().endswith(_THUMBNAIL_TYPE):
+                continue
+            if (_attribute(tag, "TargetMode") or "").strip().lower() == "external":
+                continue
+            # A target is written from the top of the package, as a URI.
+            path = posixpath.normpath("/" + unquote(unescape(target).strip())).lstrip("/")
+            if path.lower() in by_lower_name:
+                found.add(by_lower_name[path.lower()])
+    return found
+
+
 def blockers(parts):
     """Reasons prepare_template and the upload refuse a package: kinds of
     content the filling engine never reads (tracked changes, comments,
-    notes, inline strings, custom document properties), where a past
-    student's data could stay unseen. Each message names the part."""
+    notes, inline strings, custom document properties, a preview picture),
+    where a past student's data could stay unseen. Each message names the
+    part as `shown` gives it and says nothing of what the part holds."""
     problems = []
+    thumbnails = _thumbnail_parts(parts)
     for name in sorted(parts):
-        if not is_xml(name):
-            continue
-        xml = parts[name].decode("utf-8", "replace")
-        if name.startswith("word/") and _TRACKED.search(xml):
-            problems.append(f"{shown(name)} has tracked changes. Accept or reject them all in Word.")
-        if name == "word/comments.xml":
-            problems.append(f"{shown(name)}: the document has comments. Delete them in Word.")
-        if name in ("word/footnotes.xml", "word/endnotes.xml") and any(
-            node.group(2).strip() for node in WORD_TEXT.finditer(xml)
-        ):
-            problems.append(f"{shown(name)} has footnote or endnote text. Templates cannot have notes.")
-        if re.fullmatch(r"xl/comments\d*\.xml", name):
-            problems.append(f"{shown(name)}: the workbook has cell comments. Delete them in Excel.")
-        if name.startswith("xl/worksheets/") and _INLINE_STRING.search(xml):
-            problems.append(f"{shown(name)} has inline strings, which the filling engine does not read.")
+        if is_xml(name):
+            problems += _xml_blockers(name, parts[name].decode("utf-8", "replace"))
         # XML has no NUL character, so taking them out hides nothing, and a
         # part written as UTF-16 is then read like any other.
-        if name.lower() == _CUSTOM_PROPERTIES_PART and _CUSTOM_PROPERTY.search(
-            parts[name].replace(b"\x00", b"").decode("utf-8", "replace")
-        ):
+        plain = parts[name].replace(b"\x00", b"")
+        if (
+            name.lower() == _CUSTOM_PROPERTIES_PART
+            or any(namespace in plain for namespace in _CUSTOM_PROPERTIES_NAMESPACES)
+        ) and _CUSTOM_PROPERTY.search(plain.decode("utf-8", "replace")):
             problems.append(
                 f"{shown(name)}: the file has custom document properties, "
                 "which have to be removed in Word or Excel before it can be used."
             )
+        if name in thumbnails:
+            problems.append(
+                f"{shown(name)}: the file was saved with a preview picture, which has to be "
+                "removed before it can be used (in Word: File, Info, Properties, Advanced "
+                'Properties, untick "Save Thumbnails for All Word Documents", then save).'
+            )
+    return problems
+
+
+def _xml_blockers(name, xml):
+    """The refusals that are read from one XML part alone."""
+    problems = []
+    if name.startswith("word/") and _TRACKED.search(xml):
+        problems.append(f"{shown(name)} has tracked changes. Accept or reject them all in Word.")
+    if name == "word/comments.xml":
+        problems.append(f"{shown(name)}: the document has comments. Delete them in Word.")
+    if name in ("word/footnotes.xml", "word/endnotes.xml") and any(
+        node.group(2).strip() for node in WORD_TEXT.finditer(xml)
+    ):
+        problems.append(f"{shown(name)} has footnote or endnote text. Templates cannot have notes.")
+    if re.fullmatch(r"xl/comments\d*\.xml", name):
+        problems.append(f"{shown(name)}: the workbook has cell comments. Delete them in Excel.")
+    if name.startswith("xl/worksheets/") and _INLINE_STRING.search(xml):
+        problems.append(f"{shown(name)} has inline strings, which the filling engine does not read.")
     return problems
 
 
