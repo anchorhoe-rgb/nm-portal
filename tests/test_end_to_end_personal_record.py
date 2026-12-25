@@ -30,6 +30,8 @@ def fake_libreoffice(monkeypatch):
 
 
 def downloaded_text(response, part):
+    # Reading a download to its end closes it: the test client sees to that.
+    # A second close() would drop the test's connection on PostgreSQL.
     with zipfile.ZipFile(io.BytesIO(b"".join(response.streaming_content))) as archive:
         return archive.read(part).decode("utf-8")
 
@@ -64,7 +66,6 @@ def test_personal_record_from_the_case_record_to_the_files(client, tmp_path, fak
     generated = document.generated_files.get()
     office = client.get(reverse("documents:download", args=[generated.pk, "office"]))
     text = downloaded_text(office, "word/document.xml")
-    office.close()
     assert "Name: TEST PERSON ONE" in text
     assert "<w:t>2003</w:t>" in text and "<w:t>05</w:t>" in text and "<w:t>17</w:t>" in text
     assert "男 (Male) / 未婚 (Unmarried) / 1 Test Street, Test Township" in text
@@ -73,9 +74,7 @@ def test_personal_record_from_the_case_record_to_the_files(client, tmp_path, fak
     assert "FATHER" in text and "MOTHER" in text and "既婚 (Married)" in text
     assert text.count("<w:tr>") == 3 + 6 and "{{" not in text
     pdf_file = client.get(reverse("documents:download", args=[generated.pk, "pdf"]))
-    pdf_content = b"".join(pdf_file.streaming_content)
-    pdf_file.close()
-    assert pdf_content == b"%PDF-1.7 fake"
+    assert b"".join(pdf_file.streaming_content) == b"%PDF-1.7 fake"
     document.refresh_from_db()
     assert document.state == "generated"
 
