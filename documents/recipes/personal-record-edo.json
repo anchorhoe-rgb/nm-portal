@@ -1,6 +1,7 @@
 {
  "source_sha256": "4907bacf436cd5d90a59c1e47ba3fd942cb19673382a1be2ac287a8991f5c44b",
  "operations": [
+  {"op": "set_text", "part": "word/document.xml", "index": 13, "text": ""},
   {"op": "set_text", "part": "word/document.xml", "index": 14, "text": "{{applicant_name}}"},
   {"op": "set_text", "part": "word/document.xml", "index": 27, "text": "{{applicant_birth_date|year}}"},
   {"op": "set_text", "part": "word/document.xml", "index": 30, "text": "{{applicant_birth_date|month2}}"},
@@ -32,6 +33,7 @@
   {"op": "insert_cell_text", "part": "word/document.xml", "table": 2, "row": 1, "cell": 1, "text": "{{employment.address}}"},
   {"op": "set_text", "part": "word/document.xml", "index": 144, "text": "{{employment.start_date|year}} / Y {{employment.start_date|month2}}/M"},
   {"op": "set_text", "part": "word/document.xml", "index": 145, "text": "{{employment.end_text}}"},
+  {"op": "start_page", "part": "word/document.xml", "index": 146},
   {"op": "delete_rows", "part": "word/document.xml", "table": 3, "rows": [3, 4, 5, 6, 7, 8]},
   {"op": "set_text", "part": "word/document.xml", "index": 156, "text": "{{family.name_en}}"},
   {"op": "set_text", "part": "word/document.xml", "index": 159, "text": "{{family.relationship}}"},

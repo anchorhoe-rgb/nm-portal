@@ -146,7 +146,7 @@ class FamilyOrderResetView(LoginRequiredMixin, View):
         with transaction.atomic():
             student.family_order_by_hand = False
             student.save(update_fields=["family_order_by_hand", "updated_at"])
-            apply_default_order(student)
+            moved = apply_default_order(student)
             record(
                 request.user,
                 AuditLog.Action.UPDATE,
@@ -154,7 +154,8 @@ class FamilyOrderResetView(LoginRequiredMixin, View):
                 detail="family order reset",
                 student=student,
             )
-            record_changed(request.user, student, {"person.sort_order"})
+            if moved:
+                record_changed(request.user, student, {"person.sort_order"})
         return redirect("cases:student_detail", pk=student.pk)
 
 

@@ -7,7 +7,17 @@ from documents.filling.inspect import sha256_of
 from documents.filling.recipe import RecipeError, prepare
 from documents.management.commands.prepare_template import Command
 
-from .office import CUSTOM_PART, custom_properties_xml, make_docx, make_xlsx, para, read_part, text_of
+from .office import (
+    CUSTOM_PART,
+    custom_properties_xml,
+    make_docx,
+    make_xlsx,
+    para,
+    read_part,
+    row,
+    table,
+    text_of,
+)
 from .test_inspect import (
     BLOCKED_EXCEL,
     BLOCKED_WORD,
@@ -94,6 +104,120 @@ def test_a_recipe_that_does_not_fit_is_refused(tmp_path, operations, expected):
     with pytest.raises(RecipeError, match=expected):
         prepare(src, word_recipe(src, operations), tmp_path / "out.docx")
     assert not (tmp_path / "out.docx").exists()
+
+
+# --- a paragraph that starts a new page ---
+
+SPACER = '<w:p w:rsidR="001"><w:pPr><w:jc w:val="right"/></w:pPr></w:p>'
+HEADING = '<w:p w:rsidR="002"><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>Page two</w:t></w:r></w:p>'
+NEW_PAGE = '<w:p w:rsidR="002"><w:pPr><w:pageBreakBefore/><w:jc w:val="right"/></w:pPr><w:r><w:t>Page two</w:t></w:r></w:p>'
+
+
+def start_page(tmp_path, body, index=1, more=()):
+    src, dst = make_docx(tmp_path / "in.docx", body), tmp_path / "out.docx"
+    operation = {"op": "start_page", "part": "word/document.xml", "index": index}
+    prepare(src, word_recipe(src, [operation, *more]), dst)
+    return text_of(dst, "word/document.xml")
+
+
+def test_start_page_breaks_the_page_and_removes_the_empty_lines_before_it(tmp_path):
+    end = table(row("Label"))
+    document = start_page(tmp_path, SPACER + end + SPACER + "<w:p/>" + "<w:p><w:pPr /></w:p>" + '<w:p w:rsidR="001"/>' + "<w:p></w:p>" + HEADING + SPACER)
+
+    # The empty line before the table and the one after the heading stay.
+    assert SPACER + end + NEW_PAGE + SPACER + "</w:body>" in document
+
+
+@pytest.mark.parametrize(
+    "properties, expected",
+    [
+        ("", "<w:pPr><w:pageBreakBefore/></w:pPr>"),
+        ("<w:pPr/>", "<w:pPr><w:pageBreakBefore/></w:pPr>"),
+        ("<w:pPr />", "<w:pPr><w:pageBreakBefore/></w:pPr>"),
+        ('<w:pPr><w:pStyle w:val="a"/><w:keepNext/><w:keepLines/><w:jc w:val="right"/></w:pPr>',
+         '<w:pPr><w:pStyle w:val="a"/><w:keepNext/><w:keepLines/><w:pageBreakBefore/><w:jc w:val="right"/></w:pPr>'),
+        ('<w:pPr><w:pageBreakBefore w:val="0"/><w:jc w:val="right"/></w:pPr>',
+         '<w:pPr><w:pageBreakBefore/><w:jc w:val="right"/></w:pPr>'),
+    ],
+)
+def test_start_page_puts_the_break_where_word_expects_it(tmp_path, properties, expected):
+    text = "<w:r><w:t>Page two</w:t></w:r></w:p>"
+    document = start_page(tmp_path, para("One") + f"<w:p>{properties}{text}")
+
+    assert para("One") + f"<w:p>{expected}{text}" in document
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        para("words"),
+        '<w:p><w:r><w:drawing/></w:r></w:p>',
+        '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+        "<w:p><w:pPr><w:sectPr/></w:pPr></w:p>",
+        '<w:p><w:pPr><w:pBdr><w:bottom w:val="single"/></w:pBdr></w:pPr></w:p>',
+        '<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:p>',
+        '<w:p><w:bookmarkStart w:id="0" w:name="b"/></w:p>',
+    ],
+)
+def test_start_page_removes_only_paragraphs_that_hold_nothing(tmp_path, kept):
+    body = para("One") + SPACER + kept + SPACER + HEADING
+    document = start_page(tmp_path, body, index=2 if "words" in kept else 1)
+
+    assert para("One") + SPACER + kept + NEW_PAGE in document
+
+
+def test_start_page_works_beside_other_operations_on_the_same_paragraph(tmp_path):
+    document = start_page(tmp_path, para("One") + SPACER + HEADING, more=[
+        {"op": "set_text", "part": "word/document.xml", "index": 1, "text": "{{applicant_name}}"},
+    ])
+
+    assert NEW_PAGE.replace("<w:t>Page two", '<w:t xml:space="preserve">{{applicant_name}}') in document
+
+
+@pytest.mark.parametrize(
+    "body, index, expected",
+    [
+        (para("One"), 9, "There is no text 9."),
+        (para("One") + table(row("Two")), 1, "start_page needs a text outside tables and text boxes."),
+        (para("One") + "<w:p><w:r><w:txbxContent>" + para("Two") + "</w:txbxContent></w:r></w:p>", 1,
+         "start_page needs a text outside tables and text boxes."),
+        # The text comes after a text box in its own paragraph.
+        (para("One") + "<w:p><w:r><w:txbxContent>" + para("Two") + "</w:txbxContent></w:r><w:r><w:t>Three</w:t></w:r></w:p>", 2,
+         "start_page needs a text outside tables and text boxes."),
+        ("<w:r><w:t>One</w:t></w:r>", 0, "start_page needs a text inside a paragraph."),
+    ],
+)
+def test_start_page_refuses_a_position_that_cannot_start_a_page(tmp_path, body, index, expected):
+    with pytest.raises(RecipeError) as refusal:
+        start_page(tmp_path, body, index)
+
+    assert str(refusal.value) == expected
+    assert not (tmp_path / "out.docx").exists()
+
+
+@pytest.mark.parametrize(
+    "properties",
+    [
+        '<w:pPr>\n<w:pStyle w:val="a"/></w:pPr>',
+        '\n  <w:pPr><w:pStyle w:val="a"/></w:pPr>',
+        '<w:pPr><w:pStyle w:val="a"/>\n<w:keepNext/></w:pPr>',
+        '<w:pPr><w:pStyle w:val="a"></w:pStyle></w:pPr>',
+        "<w:pPr><w:keepLines></w:keepLines></w:pPr>",
+        '<w:pPr ><w:jc w:val="right"/></w:pPr>',
+        '<!-- x --><w:pPr><w:jc w:val="right"/></w:pPr>',
+    ],
+)
+def test_start_page_refuses_properties_word_would_not_write(tmp_path, properties):
+    with pytest.raises(RecipeError) as refusal:
+        start_page(tmp_path, f"<w:p>{properties}<w:r><w:t>One</w:t></w:r></w:p>", 0)
+
+    assert str(refusal.value) == "start_page cannot read the properties of this paragraph."
+    assert not (tmp_path / "out.docx").exists()
+
+
+def test_two_start_page_operations_on_one_paragraph_are_refused(tmp_path):
+    with pytest.raises(RecipeError, match="same place"):
+        start_page(tmp_path, para("One") + HEADING, more=[{"op": "start_page", "part": "word/document.xml", "index": 1}])
 
 
 def test_a_formula_cell_is_never_overwritten(tmp_path):
@@ -232,6 +356,7 @@ MARKER = "ZQMARK"
         {"op": "set_text", "part": "word/document.xml", "index": 1},
         {"op": "set_text", "part": "word/document.xml", "index": 1, "text": [MARKER]},
         {"op": "set_text", "part": 7, "index": 1, "text": "{{x}}"},
+        {"op": "start_page", "part": "word/document.xml", "index": MARKER},
         {"op": "delete_rows", "part": "word/document.xml", "table": 0, "rows": MARKER},
         {"op": "delete_rows", "part": "word/document.xml", "table": 0, "rows": [MARKER]},
         {"op": "insert_cell_text", "part": "word/document.xml", "table": 0, "row": 3, "cell": "A1", "text": "{{x}}"},
@@ -352,7 +477,7 @@ def test_the_command_reports_an_error_without_a_path_the_text_or_the_recipe(tmp_
 
 NOTICE = (
     "Only what the recipe names was changed. This command does not report what else "
-    "the file still holds: check it with Inspect Document in Word or Excel."
+    "the file still holds: read it with inspect_template --show-text, and open it in Word or Excel."
 )
 
 

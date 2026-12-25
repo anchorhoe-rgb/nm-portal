@@ -7,6 +7,7 @@ from django.utils import timezone
 from accounts.models import User
 from audit.models import AuditLog
 from cases.models import BankAccount, Business, Person
+from cases.ordering import apply_default_order
 from documents import staleness, workflow
 from documents.fieldlist import validate_field_list
 from documents.models import Document, DocumentType, GeneratedFile, Variant
@@ -193,10 +194,27 @@ def test_changes_that_are_not_printed_leave_the_document_alone(signed_in, approv
     assert state(approved) == ("approved", False)
 
 
-def test_resetting_the_family_order_reopens_the_document(signed_in, approved):
+def test_resetting_the_family_order_reopens_the_document_when_someone_moves(signed_in, approved):
+    father = approved.student.people.get(role="father")
+    father.sort_order = 99
+    father.save()
+
     signed_in.post(reverse("cases:family_order_reset", args=[approved.student.pk]))
 
     assert state(approved) == ("entered", True)
+
+
+def test_resetting_a_family_that_is_already_in_order_leaves_the_document_alone(signed_in, approved):
+    student = approved.student
+    apply_default_order(student)
+    student.family_order_by_hand = True
+    student.save()
+
+    signed_in.post(reverse("cases:family_order_reset", args=[student.pk]))
+
+    student.refresh_from_db()
+    assert student.family_order_by_hand is False
+    assert state(approved) == ("approved", False)
 
 
 # --- documents that print the student's own record, or a business ---
