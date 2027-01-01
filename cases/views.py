@@ -9,6 +9,7 @@ from django.views.generic import CreateView, DeleteView, DetailView, FormView, L
 
 from audit.models import AuditLog
 from audit.services import record
+from documents.staleness import record_changed
 
 from .forms import (
     ApplicationForm,
@@ -97,6 +98,9 @@ class StudentDetailView(LoginRequiredMixin, DetailView):
             "person"
         )
         context["applications"] = student.applications.select_related("school")
+        context["documents"] = student.documents.select_related(
+            "document_type", "variant", "application__school"
+        ).prefetch_related("generated_files")
         return context
 
     def get(self, request, *args, **kwargs):
@@ -128,6 +132,9 @@ class StudentUpdateView(LoginRequiredMixin, UpdateView):
                 detail=", ".join(form.changed_data)[:200],
                 student=self.object,
             )
+            record_changed(
+                self.request.user, self.object, {f"student.{name}" for name in form.changed_data}
+            )
         return redirect("cases:student_detail", pk=self.object.pk)
 
 
@@ -139,7 +146,7 @@ class FamilyOrderResetView(LoginRequiredMixin, View):
         with transaction.atomic():
             student.family_order_by_hand = False
             student.save(update_fields=["family_order_by_hand", "updated_at"])
-            apply_default_order(student)
+            moved = apply_default_order(student)
             record(
                 request.user,
                 AuditLog.Action.UPDATE,
@@ -147,6 +154,8 @@ class FamilyOrderResetView(LoginRequiredMixin, View):
                 detail="family order reset",
                 student=student,
             )
+            if moved:
+                record_changed(request.user, student, {"person.sort_order"})
         return redirect("cases:student_detail", pk=student.pk)
 
 
@@ -184,6 +193,11 @@ class ChildMixin(LoginRequiredMixin):
             self.request.user, action, target=self.kind, detail=detail[:200], student=self.student
         )
 
+    def changed(self, *what):
+        """Tell the documents which part of the record changed, for example
+        changed("added") or changed("birth_date", "role")."""
+        record_changed(self.request.user, self.student, {f"{self.kind}.{name}" for name in what})
+
 
 class ChildFormMixin(ChildMixin):
     template_name = "cases/child_form.html"
@@ -204,6 +218,7 @@ class ChildCreateView(ChildFormMixin, CreateView):
             if self.model is Person:
                 place_new_person(self.student, self.object)
             self.log(AuditLog.Action.CREATE)
+            self.changed("added")
         return redirect(self.get_success_url())
 
 
@@ -226,8 +241,11 @@ class ChildUpdateView(ChildFormMixin, UpdateView):
                         self.student.family_order_by_hand = True
                         self.student.save(update_fields=["family_order_by_hand", "updated_at"])
                 elif changed & {"birth_date", "role"} and not self.student.family_order_by_hand:
-                    apply_default_order(self.student)
+                    if apply_default_order(self.student):
+                        # The default family order moved someone.
+                        changed.add("sort_order")
             self.log(AuditLog.Action.UPDATE, ", ".join(form.changed_data))
+            self.changed(*changed)
         return redirect(self.get_success_url())
 
 
@@ -243,6 +261,14 @@ class ChildDeleteView(ChildMixin, DeleteView):
 
     def blocked_message(self):
         """Why this row cannot be deleted yet, or an empty string."""
+        if self.model is Application:
+            documents = self.object.documents.count()
+            if not documents:
+                return ""
+            return (
+                f"This application has {documents} document(s). "
+                "An application that has documents is kept."
+            )
         if self.model is not Person:
             return ""
         accounts = self.object.bank_accounts.count()
@@ -267,7 +293,7 @@ class ChildDeleteView(ChildMixin, DeleteView):
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
         if self.blocked_message():
-            # Deleting would silently take the accounts and businesses too.
+            # Deleting would silently take what the row holds with it.
             return self.render_to_response(self.get_context_data())
         return super().post(request, *args, **kwargs)
 
@@ -275,4 +301,5 @@ class ChildDeleteView(ChildMixin, DeleteView):
         with transaction.atomic():
             self.object.delete()
             self.log(AuditLog.Action.DELETE)
+            self.changed("deleted")
         return redirect(self.get_success_url())

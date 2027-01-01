@@ -130,4 +130,4 @@ SOCIALACCOUNT_PROVIDERS = {
 # Storage replaces this folder in Plan 4.
 MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT") or BASE_DIR / "private" / "media")
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
-SOFFICE_BINARY = os.environ.get("SOFFICE_BINARY", "soffice")
+SOFFICE_BINARY = os.environ.get("SOFFICE_BINARY") or "soffice"

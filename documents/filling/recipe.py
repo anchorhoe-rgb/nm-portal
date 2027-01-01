@@ -10,6 +10,7 @@ as inspect_template prints it, whatever order the operations are in:
        {"op": "insert_cell_text", "part": "word/document.xml", "table": 2, "row": 1, "cell": 0,
         "text": "{{employment.place_name}}"},
        {"op": "delete_rows", "part": "word/document.xml", "table": 3, "rows": [3, 4, 5]},
+       {"op": "start_page", "part": "word/document.xml", "index": 146},
        {"op": "set_string", "index": 18, "text": "{{years.1.label}}"},
        {"op": "set_cell", "sheet": "xl/worksheets/sheet1.xml", "cell": "D22",
         "text": "{{years.1.income}}"},
@@ -17,11 +18,17 @@ as inspect_template prints it, whatever order the operations are in:
         "text": "{{seal_text}}"}
      ]}
 
+start_page makes the paragraph that holds a text begin a new page, and
+removes the empty paragraphs right before it. A form that pushes its second
+page down with empty lines would move it whenever a table grows or shrinks.
+
 Two things happen whatever the recipe says. The author, last editor, title,
-company and manager are blanked in the document properties, and the folder
-path Excel saved in the workbook is removed. And a file with content the
+subject, keywords, description, category, company and manager are blanked
+in the document properties, and the folder path Excel saved in the
+workbook is removed. And a file with content the
 filling engine never reads (tracked changes, comments, notes, inline
-strings) is refused, because a past student's data could stay in it unseen.
+strings, custom document properties, a preview picture) is refused, because
+a past student's data could stay in it unseen.
 """
 
 import os
@@ -35,11 +42,31 @@ from .placeholders import DRAWING_TEXT, SHARED_STRING, WORD_TEXT, find
 from .scan import REQUIRED_PART, SHARED_STRINGS_PART
 
 _EMPTY_PARAGRAPH = re.compile(r"<w:p( [^>]*)?/>")
+# Paragraphs that show nothing: no run, bookmark, section break, border or number.
+_BLANK_PARAGRAPH = re.compile(
+    r"<w:p(?: [^>]*)?/>"
+    r"|<w:p(?: [^>]*[^/>])?>(?:<w:pPr\s*/>|<w:pPr>(?:(?!</w:pPr>|<w:sectPr|<w:pBdr|<w:numPr).)*</w:pPr>)?</w:p>",
+    re.S,
+)
+_NO_PROPERTIES = re.compile(r"<w:pPr\s*/>")
+_PARAGRAPH_START = re.compile(r"<w:p(?: [^>]*[^/>])?>")
+# The paragraph properties that come before pageBreakBefore, in their fixed
+# order, and pageBreakBefore itself where the paragraph already has one.
+_BEFORE_PAGE_BREAK = re.compile(
+    r"<w:pPr>((?:<w:pStyle [^>]*/>)?(?:<w:keepNext(?: [^>]*)?/>)?(?:<w:keepLines(?: [^>]*)?/>)?)"
+    r"(?:<w:pageBreakBefore(?: [^>]*)?/>)?"
+)
+_PAGE_BREAK_OR_BEFORE = re.compile(r"<w:(?:pStyle|keepNext|keepLines|pageBreakBefore)\b")
 _COUNT = re.compile(r' count="(\d+)"')
 _UNIQUE = re.compile(r' uniqueCount="(\d+)"')
-# Document properties that name a person or an organisation.
+# Document properties that name a person or an organisation, or that staff
+# typed about one. LibreOffice copies the title, subject, keywords and
+# description into a PDF.
 _PROPERTIES = {
-    "docProps/core.xml": ("dc:creator", "cp:lastModifiedBy", "dc:title"),
+    "docProps/core.xml": (
+        "dc:creator", "cp:lastModifiedBy", "dc:title",
+        "dc:subject", "cp:keywords", "dc:description", "cp:category",
+    ),
     "docProps/app.xml": ("Company", "Manager"),
 }
 # The folder the workbook was last saved in, which often holds a name.
@@ -84,6 +111,7 @@ _SHAPES = {
         "part": _words, "table": _position, "row": _position, "cell": _position, "text": _words,
     },
     "delete_rows": {"part": _words, "table": _position, "rows": _positions},
+    "start_page": {"part": _words, "index": _position},
     "set_string": {"index": _position, "text": _words},
     "set_cell": {"sheet": _words, "cell": _cell, "text": _words},
     "set_drawing_text": {"part": _words, "index": _position, "text": _words},
@@ -157,8 +185,43 @@ def _text_edit(pattern, tag, xml, operation):
     return (node.start(), node.end(), new + escape(operation["text"]) + node.group(3))
 
 
+def _start_page_edit(xml, operation):
+    node = _nth(WORD_TEXT, xml, operation["index"], "text")
+    before = xml[:node.start()]
+    openings = list(_PARAGRAPH_START.finditer(before))
+    if not openings:
+        raise RecipeError("start_page needs a text inside a paragraph.")
+    opening = openings[-1]
+    start, end = opening.start(), opening.end()
+    # A paragraph that closes in between is one inside a text box, which
+    # comes before the text in the same paragraph.
+    if "</w:p>" in before[end:] or any(
+        before.count(f"<{tag}>") > before.count(f"</{tag}>") for tag in ("w:tbl", "w:txbxContent")
+    ):
+        raise RecipeError("start_page needs a text outside tables and text boxes.")
+    unread = RecipeError("start_page cannot read the properties of this paragraph.")
+    if none := _NO_PROPERTIES.match(xml, end):
+        end = none.end()
+        properties = "<w:pPr><w:pageBreakBefore/></w:pPr>"
+    elif found := _BEFORE_PAGE_BREAK.match(xml, end):
+        end = found.end()
+        if _PAGE_BREAK_OR_BEFORE.search(xml, end, xml.index("</w:pPr>", end)):
+            # Not written the way Word does it: the break would come too early.
+            raise unread
+        properties = f"<w:pPr>{found.group(1)}<w:pageBreakBefore/>"
+    elif "<w:pPr" in before[end:]:
+        # The paragraph has properties already, and must not get two.
+        raise unread
+    else:
+        properties = "<w:pPr><w:pageBreakBefore/></w:pPr>"
+    blanks = {blank.end(): blank.start() for blank in _BLANK_PARAGRAPH.finditer(before)}
+    while start in blanks:
+        start = blanks[start]
+    return (start, end, opening.group(0) + properties)
+
+
 def _word_edits(xml, operations):
-    by_row = any(operation["op"] != "set_text" for operation in operations)
+    by_row = any(operation["op"] in ("insert_cell_text", "delete_rows") for operation in operations)
     if by_row and any(table.group(0).count("<w:tbl>") > 1 for table in WORD_TABLE.finditer(xml)):
         # A row of the outer table cannot be told from a row of the inner one.
         raise RecipeError("Rows cannot be changed in a part that has a table inside a table.")
@@ -167,6 +230,9 @@ def _word_edits(xml, operations):
     for operation in operations:
         if operation["op"] == "set_text":
             edits.append(_text_edit(WORD_TEXT, "w:t", xml, operation))
+            continue
+        if operation["op"] == "start_page":
+            edits.append(_start_page_edit(xml, operation))
             continue
         if operation["op"] == "delete_rows":
             for row in operation["rows"]:
@@ -235,7 +301,7 @@ def _prepare_excel(parts, operations):
         parts[name] = sheet.encode("utf-8")
 
 
-_WORD_OPS = ("set_text", "insert_cell_text", "delete_rows")
+_WORD_OPS = ("set_text", "insert_cell_text", "delete_rows", "start_page")
 _EXCEL_OPS = ("set_string", "set_cell")
 
 

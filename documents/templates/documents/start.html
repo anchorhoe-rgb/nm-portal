@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }}{% endblock %}
+{% block content %}
+  <h1>{{ heading }}</h1>
+  <p class="muted">{{ student }}</p>
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Start</button>
+    <a class="button" href="{% url 'cases:student_detail' student.pk %}">Cancel</a>
+  </form>
+{% endblock %}

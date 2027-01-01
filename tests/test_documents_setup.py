@@ -1,3 +1,4 @@
+import runpy
 from pathlib import Path
 
 from django.apps import apps
@@ -18,3 +19,13 @@ def test_libreoffice_is_found_by_a_setting():
 
 def test_tests_never_write_into_the_private_folder():
     assert "private" not in Path(settings.MEDIA_ROOT).parts
+
+
+def test_a_blank_libreoffice_setting_means_the_default(monkeypatch):
+    # The settings file is run on its own; the live settings are not reloaded.
+    monkeypatch.setenv("DJANGO_DEBUG", "1")
+    monkeypatch.setenv("SOFFICE_BINARY", "")
+
+    loaded = runpy.run_path(str(Path(settings.BASE_DIR) / "portal" / "settings.py"))
+
+    assert loaded["SOFFICE_BINARY"] == "soffice"

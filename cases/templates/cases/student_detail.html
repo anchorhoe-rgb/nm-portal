@@ -129,4 +129,25 @@
     </tbody>
   </table>
   <p><a class="button" href="{% url 'cases:child_add' student.pk 'application' %}">Add application</a></p>
+
+  <h2>Documents</h2>
+  <table>
+    <thead><tr><th>Document</th><th>Format</th><th>For</th><th>State</th><th></th></tr></thead>
+    <tbody>
+      {% for document in documents %}
+        <tr>
+          <td>{{ document.document_type.name }}</td>
+          <td>{{ document.variant.name }}</td>
+          <td>{% if document.application %}{{ document.application.school.name }}{% else %}All schools{% endif %}</td>
+          <td>{{ document.state|capfirst }}</td>
+          <td><a href="{% url 'documents:detail' document.pk %}">Open</a></td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="muted">No documents started yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p>
+    <a class="button" href="{% url 'documents:start_school_form' student.pk %}">Start a school form</a>
+  </p>
 {% endblock %}

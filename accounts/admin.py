@@ -7,7 +7,7 @@ from .models import User
 class UserAdminForm(forms.ModelForm):
     class Meta:
         model = User
-        fields = ("email", "role", "is_administrator", "is_active")
+        fields = ("email", "role", "printed_name", "printed_name_kana", "is_administrator", "is_active")
 
     def clean_email(self):
         # Same shape as User.save() stores, so the uniqueness check that
@@ -21,7 +21,7 @@ class UserAdmin(admin.ModelAdmin):
     list_display = ("email", "role", "is_administrator", "is_active", "last_login")
     list_filter = ("role", "is_administrator", "is_active")
     search_fields = ("email",)
-    fields = ("email", "role", "is_administrator", "is_active")
+    fields = ("email", "role", "printed_name", "printed_name_kana", "is_administrator", "is_active")
 
     def save_model(self, request, obj, form, change):
         if not change:

@@ -139,6 +139,17 @@ class ApplicationForm(StudentScopedForm):
 
     def clean_school(self):
         school = self.cleaned_data["school"]
+        # A school form is built for one school, and an approved one would
+        # stay approved for the school the application has left.
+        if (
+            self.instance.pk
+            and school.pk != self.instance.school_id
+            and self.instance.documents.exists()
+        ):
+            raise forms.ValidationError(
+                "An application that has documents keeps its school. "
+                "Add a new application for the other school."
+            )
         others = self.student.applications.filter(school=school)
         if self.instance.pk:
             others = others.exclude(pk=self.instance.pk)

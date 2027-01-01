@@ -7,8 +7,35 @@ from documents.filling.inspect import sha256_of
 from documents.filling.recipe import RecipeError, prepare
 from documents.management.commands.prepare_template import Command
 
-from .office import make_docx, make_xlsx, para, read_part, text_of
-from .test_inspect import BLOCKED_EXCEL, BLOCKED_WORD, BODY
+from .office import (
+    CUSTOM_PART,
+    custom_properties_xml,
+    make_docx,
+    make_xlsx,
+    para,
+    read_part,
+    row,
+    table,
+    text_of,
+)
+from .test_inspect import (
+    BLOCKED_EXCEL,
+    BLOCKED_WORD,
+    BODY,
+    CUSTOM_REFUSAL,
+    PICTURE,
+    RELOCATED_IDS,
+    RELOCATED_PARTS,
+    RELOCATED_WITH_PROPERTIES,
+    THUMBNAIL_RELATIONSHIPS,
+    THUMBNAIL_TYPE,
+    WITH_PROPERTIES,
+    WITH_PROPERTIES_IDS,
+    WITHOUT_PROPERTIES,
+    custom_refusal,
+    root_relationships,
+    thumbnail_refusal,
+)
 
 
 def word_recipe(src, operations):
@@ -79,6 +106,120 @@ def test_a_recipe_that_does_not_fit_is_refused(tmp_path, operations, expected):
     assert not (tmp_path / "out.docx").exists()
 
 
+# --- a paragraph that starts a new page ---
+
+SPACER = '<w:p w:rsidR="001"><w:pPr><w:jc w:val="right"/></w:pPr></w:p>'
+HEADING = '<w:p w:rsidR="002"><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>Page two</w:t></w:r></w:p>'
+NEW_PAGE = '<w:p w:rsidR="002"><w:pPr><w:pageBreakBefore/><w:jc w:val="right"/></w:pPr><w:r><w:t>Page two</w:t></w:r></w:p>'
+
+
+def start_page(tmp_path, body, index=1, more=()):
+    src, dst = make_docx(tmp_path / "in.docx", body), tmp_path / "out.docx"
+    operation = {"op": "start_page", "part": "word/document.xml", "index": index}
+    prepare(src, word_recipe(src, [operation, *more]), dst)
+    return text_of(dst, "word/document.xml")
+
+
+def test_start_page_breaks_the_page_and_removes_the_empty_lines_before_it(tmp_path):
+    end = table(row("Label"))
+    document = start_page(tmp_path, SPACER + end + SPACER + "<w:p/>" + "<w:p><w:pPr /></w:p>" + '<w:p w:rsidR="001"/>' + "<w:p></w:p>" + HEADING + SPACER)
+
+    # The empty line before the table and the one after the heading stay.
+    assert SPACER + end + NEW_PAGE + SPACER + "</w:body>" in document
+
+
+@pytest.mark.parametrize(
+    "properties, expected",
+    [
+        ("", "<w:pPr><w:pageBreakBefore/></w:pPr>"),
+        ("<w:pPr/>", "<w:pPr><w:pageBreakBefore/></w:pPr>"),
+        ("<w:pPr />", "<w:pPr><w:pageBreakBefore/></w:pPr>"),
+        ('<w:pPr><w:pStyle w:val="a"/><w:keepNext/><w:keepLines/><w:jc w:val="right"/></w:pPr>',
+         '<w:pPr><w:pStyle w:val="a"/><w:keepNext/><w:keepLines/><w:pageBreakBefore/><w:jc w:val="right"/></w:pPr>'),
+        ('<w:pPr><w:pageBreakBefore w:val="0"/><w:jc w:val="right"/></w:pPr>',
+         '<w:pPr><w:pageBreakBefore/><w:jc w:val="right"/></w:pPr>'),
+    ],
+)
+def test_start_page_puts_the_break_where_word_expects_it(tmp_path, properties, expected):
+    text = "<w:r><w:t>Page two</w:t></w:r></w:p>"
+    document = start_page(tmp_path, para("One") + f"<w:p>{properties}{text}")
+
+    assert para("One") + f"<w:p>{expected}{text}" in document
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        para("words"),
+        '<w:p><w:r><w:drawing/></w:r></w:p>',
+        '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+        "<w:p><w:pPr><w:sectPr/></w:pPr></w:p>",
+        '<w:p><w:pPr><w:pBdr><w:bottom w:val="single"/></w:pBdr></w:pPr></w:p>',
+        '<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:p>',
+        '<w:p><w:bookmarkStart w:id="0" w:name="b"/></w:p>',
+    ],
+)
+def test_start_page_removes_only_paragraphs_that_hold_nothing(tmp_path, kept):
+    body = para("One") + SPACER + kept + SPACER + HEADING
+    document = start_page(tmp_path, body, index=2 if "words" in kept else 1)
+
+    assert para("One") + SPACER + kept + NEW_PAGE in document
+
+
+def test_start_page_works_beside_other_operations_on_the_same_paragraph(tmp_path):
+    document = start_page(tmp_path, para("One") + SPACER + HEADING, more=[
+        {"op": "set_text", "part": "word/document.xml", "index": 1, "text": "{{applicant_name}}"},
+    ])
+
+    assert NEW_PAGE.replace("<w:t>Page two", '<w:t xml:space="preserve">{{applicant_name}}') in document
+
+
+@pytest.mark.parametrize(
+    "body, index, expected",
+    [
+        (para("One"), 9, "There is no text 9."),
+        (para("One") + table(row("Two")), 1, "start_page needs a text outside tables and text boxes."),
+        (para("One") + "<w:p><w:r><w:txbxContent>" + para("Two") + "</w:txbxContent></w:r></w:p>", 1,
+         "start_page needs a text outside tables and text boxes."),
+        # The text comes after a text box in its own paragraph.
+        (para("One") + "<w:p><w:r><w:txbxContent>" + para("Two") + "</w:txbxContent></w:r><w:r><w:t>Three</w:t></w:r></w:p>", 2,
+         "start_page needs a text outside tables and text boxes."),
+        ("<w:r><w:t>One</w:t></w:r>", 0, "start_page needs a text inside a paragraph."),
+    ],
+)
+def test_start_page_refuses_a_position_that_cannot_start_a_page(tmp_path, body, index, expected):
+    with pytest.raises(RecipeError) as refusal:
+        start_page(tmp_path, body, index)
+
+    assert str(refusal.value) == expected
+    assert not (tmp_path / "out.docx").exists()
+
+
+@pytest.mark.parametrize(
+    "properties",
+    [
+        '<w:pPr>\n<w:pStyle w:val="a"/></w:pPr>',
+        '\n  <w:pPr><w:pStyle w:val="a"/></w:pPr>',
+        '<w:pPr><w:pStyle w:val="a"/>\n<w:keepNext/></w:pPr>',
+        '<w:pPr><w:pStyle w:val="a"></w:pStyle></w:pPr>',
+        "<w:pPr><w:keepLines></w:keepLines></w:pPr>",
+        '<w:pPr ><w:jc w:val="right"/></w:pPr>',
+        '<!-- x --><w:pPr><w:jc w:val="right"/></w:pPr>',
+    ],
+)
+def test_start_page_refuses_properties_word_would_not_write(tmp_path, properties):
+    with pytest.raises(RecipeError) as refusal:
+        start_page(tmp_path, f"<w:p>{properties}<w:r><w:t>One</w:t></w:r></w:p>", 0)
+
+    assert str(refusal.value) == "start_page cannot read the properties of this paragraph."
+    assert not (tmp_path / "out.docx").exists()
+
+
+def test_two_start_page_operations_on_one_paragraph_are_refused(tmp_path):
+    with pytest.raises(RecipeError, match="same place"):
+        start_page(tmp_path, para("One") + HEADING, more=[{"op": "start_page", "part": "word/document.xml", "index": 1}])
+
+
 def test_a_formula_cell_is_never_overwritten(tmp_path):
     src = make_xlsx(tmp_path / "in.xlsx", ["OLD NAME"], {"A1": 0, "B1": "12000", "C1": "=B1*2"})
     recipe = word_recipe(src, [
@@ -114,6 +255,28 @@ def test_properties_that_name_people_are_blanked_in_word(tmp_path):
     assert '<dcterms:created xsi:type="dcterms:W3CDTF">2001-01-01T00:00:00Z</dcterms:created>' in core
     assert app == "<Properties><Application>Office</Application><Manager></Manager><Company></Company></Properties>"
     assert "OLD" not in core + app
+
+
+def test_properties_libreoffice_copies_into_a_pdf_are_blanked(tmp_path):
+    core = (
+        "<cp:coreProperties><dc:title>OLD TITLE</dc:title><dc:subject>OLD SUBJECT</dc:subject>"
+        "<dc:creator>OLD AUTHOR</dc:creator><cp:keywords>OLD KEYWORD</cp:keywords>"
+        '<dc:description xml:space="preserve">OLD COMMENT</dc:description>'
+        "<cp:category>OLD CATEGORY</cp:category><cp:revision>7</cp:revision></cp:coreProperties>"
+    )
+    word = make_docx(tmp_path / "in.docx", BODY, extra={"docProps/core.xml": core})
+    excel = make_xlsx(tmp_path / "in.xlsx", ["Label"], {"A1": 0}, extra={"docProps/core.xml": core})
+
+    prepare(word, word_recipe(word, []), tmp_path / "out.docx")
+    prepare(excel, word_recipe(excel, []), tmp_path / "out.xlsx")
+
+    for out in ("out.docx", "out.xlsx"):
+        assert text_of(tmp_path / out, "docProps/core.xml") == (
+            "<cp:coreProperties><dc:title></dc:title><dc:subject></dc:subject>"
+            "<dc:creator></dc:creator><cp:keywords></cp:keywords>"
+            '<dc:description xml:space="preserve"></dc:description>'
+            "<cp:category></cp:category><cp:revision>7</cp:revision></cp:coreProperties>"
+        )
 
 
 def test_properties_and_the_saved_path_are_removed_in_excel(tmp_path):
@@ -193,6 +356,7 @@ MARKER = "ZQMARK"
         {"op": "set_text", "part": "word/document.xml", "index": 1},
         {"op": "set_text", "part": "word/document.xml", "index": 1, "text": [MARKER]},
         {"op": "set_text", "part": 7, "index": 1, "text": "{{x}}"},
+        {"op": "start_page", "part": "word/document.xml", "index": MARKER},
         {"op": "delete_rows", "part": "word/document.xml", "table": 0, "rows": MARKER},
         {"op": "delete_rows", "part": "word/document.xml", "table": 0, "rows": [MARKER]},
         {"op": "insert_cell_text", "part": "word/document.xml", "table": 0, "row": 3, "cell": "A1", "text": "{{x}}"},
@@ -313,7 +477,7 @@ def test_the_command_reports_an_error_without_a_path_the_text_or_the_recipe(tmp_
 
 NOTICE = (
     "Only what the recipe names was changed. This command does not report what else "
-    "the file still holds: check it with Inspect Document in Word or Excel."
+    "the file still holds: read it with inspect_template --show-text, and open it in Word or Excel."
 )
 
 
@@ -567,4 +731,161 @@ def test_rows_are_not_changed_in_a_part_with_a_table_inside_a_table(tmp_path):
 
     text_only = {"op": "set_text", "part": "word/document.xml", "index": 0, "text": "{{applicant_name}}"}
     prepare(src, word_recipe(src, [text_only]), out)
+    assert out.exists()
+
+
+# --- custom document properties ---
+
+CANNOT_BE_USED = f"This file cannot be used as a template. {CUSTOM_REFUSAL}"
+
+
+@pytest.mark.parametrize("content", WITH_PROPERTIES, ids=WITH_PROPERTIES_IDS)
+def test_a_file_with_custom_document_properties_is_refused(tmp_path, content):
+    word = make_docx(tmp_path / "in.docx", BODY, extra={CUSTOM_PART: content})
+    excel = make_xlsx(tmp_path / "in.xlsx", ["OLD NAME"], {"A1": 0}, extra={CUSTOM_PART: content})
+
+    for src, out in ((word, tmp_path / "out.docx"), (excel, tmp_path / "out.xlsx")):
+        with pytest.raises(RecipeError) as refusal:
+            prepare(src, word_recipe(src, []), out)
+
+        assert str(refusal.value) == CANNOT_BE_USED
+        assert not out.exists()
+
+
+def test_the_command_refuses_custom_document_properties_without_repeating_them(tmp_path, capsys):
+    src = make_docx(tmp_path / "in.docx", para("OLD NAME"), extra={CUSTOM_PART: custom_properties_xml("OLD PROPERTY")})
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(json.dumps(word_recipe(src, [
+        {"op": "set_text", "part": "word/document.xml", "index": 0, "text": "{{applicant_name}}"},
+    ])), encoding="utf-8")
+    out = tmp_path / "out.docx"
+
+    with pytest.raises(CommandError) as error:
+        call_command("prepare_template", str(src), str(recipe), str(out))
+
+    assert str(error.value) == CANNOT_BE_USED
+    assert "OLD" not in "".join(capsys.readouterr())
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("content", WITHOUT_PROPERTIES)
+def test_a_custom_properties_part_with_no_property_is_kept_as_it_is(tmp_path, content):
+    src, recipe = _plain(tmp_path)
+    src = make_docx(src, para("OLD NAME"), extra={CUSTOM_PART: content})
+    recipe["source_sha256"] = sha256_of(src)
+    out = tmp_path / "out.docx"
+
+    prepare(src, recipe, out)
+
+    assert read_part(out, CUSTOM_PART) == read_part(src, CUSTOM_PART)
+    assert "{{applicant_name}}" in text_of(out, "word/document.xml")
+
+
+@pytest.mark.parametrize("name", RELOCATED_PARTS)
+@pytest.mark.parametrize("content", RELOCATED_WITH_PROPERTIES, ids=RELOCATED_IDS)
+def test_a_file_with_custom_document_properties_under_another_name_is_refused(tmp_path, name, content):
+    word = make_docx(tmp_path / "in.docx", BODY, extra={name: content})
+    excel = make_xlsx(tmp_path / "in.xlsx", ["OLD NAME"], {"A1": 0}, extra={name: content})
+
+    for src, out in ((word, tmp_path / "out.docx"), (excel, tmp_path / "out.xlsx")):
+        with pytest.raises(RecipeError) as refusal:
+            prepare(src, word_recipe(src, []), out)
+
+        assert str(refusal.value) == f"This file cannot be used as a template. {custom_refusal(name)}"
+        assert not out.exists()
+
+
+# --- a preview picture of the first page ---
+
+# Each of these is a file saved with a preview picture: (parts, the part refused).
+WITH_A_PREVIEW = [
+    ({"docProps/thumbnail.jpeg": PICTURE}, "docProps/thumbnail.jpeg"),
+    ({"docProps/Thumbnail.EMF": PICTURE}, "docProps/Thumbnail.EMF"),
+    ({"_rels/.rels": root_relationships(THUMBNAIL_RELATIONSHIPS[0]), "word/media/image7.jpeg": PICTURE},
+     "word/media/image7.jpeg"),
+    ({"_rels/.rels": root_relationships(
+        f'<Relationship Id="rId2" Type="{THUMBNAIL_TYPE}" Target="docProps/cover.jpeg"/>'),
+      "docProps/cover.jpeg": PICTURE},
+     "docProps/cover.jpeg"),
+]
+WITH_A_PREVIEW_IDS = ["by name", "by name in capitals", "by relationship", "by relationship, name hidden"]
+
+
+@pytest.mark.parametrize("extra, name", WITH_A_PREVIEW, ids=WITH_A_PREVIEW_IDS)
+def test_a_file_saved_with_a_preview_picture_is_refused(tmp_path, extra, name):
+    word = make_docx(tmp_path / "in.docx", BODY, extra=dict(extra))
+    excel = make_xlsx(tmp_path / "in.xlsx", ["OLD NAME"], {"A1": 0}, extra=dict(extra))
+
+    for src, out in ((word, tmp_path / "out.docx"), (excel, tmp_path / "out.xlsx")):
+        with pytest.raises(RecipeError) as refusal:
+            prepare(src, word_recipe(src, []), out)
+
+        assert str(refusal.value) == f"This file cannot be used as a template. {thumbnail_refusal(name)}"
+        assert not out.exists()
+
+
+def test_the_command_refuses_a_preview_picture(tmp_path, capsys):
+    src = make_docx(tmp_path / "in.docx", para("OLD NAME"), extra={"docProps/thumbnail.jpeg": PICTURE})
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(json.dumps(word_recipe(src, [
+        {"op": "set_text", "part": "word/document.xml", "index": 0, "text": "{{applicant_name}}"},
+    ])), encoding="utf-8")
+    out = tmp_path / "out.docx"
+
+    with pytest.raises(CommandError) as error:
+        call_command("prepare_template", str(src), str(recipe), str(out))
+
+    assert str(error.value) == (
+        f"This file cannot be used as a template. {thumbnail_refusal('docProps/thumbnail.jpeg')}"
+    )
+    assert "OLD" not in "".join(capsys.readouterr())
+    assert not out.exists()
+
+
+# --- numbered rows ---
+
+
+def numbered_rows(tmp_path, *texts):
+    """A file with one text for each of `texts`, and a recipe that sets them."""
+    src = make_docx(tmp_path / "in.docx", "".join(para("OLD NAME") for _ in texts))
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(json.dumps(word_recipe(src, [
+        {"op": "set_text", "part": "word/document.xml", "index": index, "text": text}
+        for index, text in enumerate(texts)
+    ])), encoding="utf-8")
+    return src, recipe, tmp_path / "out.docx"
+
+
+@pytest.mark.parametrize(
+    "texts, problems",
+    [
+        (["{{family.1.name_en}}", "{{family.3.name_en}}"], "The numbered rows of family have no row 2."),
+        (
+            ["{{family.1.name_en}} {{family.1.birth_date|ymd_slash}}", "{{family.2.name_en}}"],
+            "Row 2 of family has no placeholder for birth_date, which other rows of the group have.",
+        ),
+    ],
+    ids=["rows 1 and 3", "a row with a field missing"],
+)
+def test_a_recipe_that_would_leave_a_numbered_row_or_field_out_is_not_written(tmp_path, texts, problems):
+    # The upload would refuse such a template, so it is not produced.
+    src, recipe, out = numbered_rows(tmp_path, *texts)
+
+    with pytest.raises(CommandError) as error:
+        call_command("prepare_template", str(src), str(recipe), str(out))
+
+    assert str(error.value) == (
+        "The prepared file would have these problems, so nothing was written. " + problems
+    )
+    assert not out.exists()
+
+
+def test_a_recipe_with_consistent_numbered_rows_is_written(tmp_path, capsys):
+    src, recipe, out = numbered_rows(tmp_path, "{{family.1.name_en}}", "{{family.2.name_en}}")
+
+    call_command("prepare_template", str(src), str(recipe), str(out))
+
+    assert capsys.readouterr().out.splitlines()[:3] == [
+        "Wrote the template with 2 different placeholders:", "  family.1.name_en", "  family.2.name_en",
+    ]
     assert out.exists()

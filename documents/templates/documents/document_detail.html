@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}{{ document.document_type.name }}{% endblock %}
+{% block content %}
+  <p><a href="{% url 'cases:student_detail' student.pk %}">Back to the case</a></p>
+  <h1>{{ document.document_type.name }}</h1>
+  <p class="muted">
+    {{ student }} · {{ document.variant.name }}
+    {% if document.application %}· for {{ document.application.school.name }}{% endif %}
+    · <strong>{{ document.state|capfirst }}</strong>
+    {% if document.approved_by %}· approved by {{ document.approved_by.email }}{% endif %}
+  </p>
+
+  <h2>Checks</h2>
+  {% if results %}
+    <ul>
+      {% for result in results %}
+        <li class="{{ result.level }}"><strong>{{ result.level|capfirst }}:</strong> {{ result.message }}</li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">No problems found.</p>
+  {% endif %}
+
+  <h2>Values</h2>
+  {% if readable %}
+    <p class="muted">Values marked "record" come from the case record and are changed there.</p>
+    <table>
+      {% for label, text, origin in fields %}
+        <tr><th>{{ label }}</th><td>{{ text }}</td><td class="muted">{{ origin }}</td></tr>
+      {% endfor %}
+    </table>
+    {% for table in tables %}
+      <h3>{{ table.label }} <span class="muted">({{ table.origin }})</span></h3>
+      <table>
+        <thead><tr>{% for header in table.headers %}<th>{{ header }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          {% for row in table.rows %}
+            <tr>{% for text in row %}<td>{{ text }}</td>{% endfor %}</tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endfor %}
+  {% else %}
+    <p class="muted">The values cannot be shown until the problem above is corrected.</p>
+  {% endif %}
+
+  <h2>Approval and files</h2>
+  {% if can_approve %}
+    <form method="post" action="{% url 'documents:approve' document.pk %}">{% csrf_token %}
+      <input type="hidden" name="seen" value="{{ seen }}">
+      <button type="submit">Approve</button>
+    </form>
+  {% endif %}
+  {% if can_send_back %}
+    <form method="post" action="{% url 'documents:send_back' document.pk %}">{% csrf_token %}
+      <button type="submit">Send back</button>
+    </form>
+  {% endif %}
+  {% if can_generate %}
+    {% if blocked %}
+      <p class="blocking">Fix the blocking checks before generating.</p>
+    {% else %}
+      <form method="post" action="{% url 'documents:generate' document.pk %}">{% csrf_token %}
+        <button type="submit">Generate</button>
+      </form>
+    {% endif %}
+  {% elif not can_approve %}
+    <p class="muted">A translator approves this document before a file can be generated.</p>
+  {% endif %}
+
+  <table>
+    <thead><tr><th>Generated</th><th>Template</th><th>Files</th></tr></thead>
+    <tbody>
+      {% for file in files %}
+        <tr>
+          <td>{{ file.created_at|date:"Y-m-d H:i" }}</td>
+          <td>
+            version {{ file.template.version }}
+            {% if file.from_older_template %}<span class="warning">· made from an older template</span>{% endif %}
+          </td>
+          <td>
+            {% if file.out_of_date %}
+              <span class="muted">Out of date</span>
+            {% else %}
+              <a href="{% url 'documents:download' file.pk 'office' %}">Word or Excel</a>
+              {% if file.pdf_file %}· <a href="{% url 'documents:download' file.pk 'pdf' %}">PDF</a>
+              {% else %}· <span class="muted">no PDF</span>{% endif %}
+            {% endif %}
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="3" class="muted">Nothing generated yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endblock %}
