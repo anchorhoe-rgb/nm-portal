@@ -19,7 +19,7 @@ The design is built in four plans. Each ends in working, tested software.
 | Plan | Covers | Spec build steps | State |
 |---|---|---|---|
 | 1 | Template test, project foundation, sign-in, case record | 1 and 2 | Done, merged |
-| **2 (this plan)** | Document engine: document types, variants, field lists, entry screen, conversions, checks, approval, generation; the personal record and the tax certificate end to end | 3 and 4 | |
+| **2 (this plan)** | Document engine: document types, variants, field lists, entry screen, conversions, checks, approval, generation; the personal record and the tax certificate end to end | 3 and 4 | Milestones A and B done, merged. Milestone C next |
 | 3 | The remaining document types | 5 | |
 | 4 | Checklists, the second school, file storage hardening, deployment | 6 | |
 
@@ -45,6 +45,8 @@ The design is built in four plans. Each ends in working, tested software.
 
 **Not in this plan:** the other ten document types, school requirement checklists and the checklist screen, the second school, the glossary table, Myanmar-calendar date conversion, yen amounts from the exchange rate, Supabase Storage, deployment, the "download as a set" screen, AI pre-fill.
 
+**Milestones A and B are history.** Their tasks (1 to 26) show the plan as it was before it was built. Reviews and the owner's decisions changed the code afterwards, so where a listing in those tasks differs from the repository, the repository is right. Do not copy code from them. Milestone C (Tasks 27 to 36) was corrected on 2027-01-01 against the code in `dev` after Milestone B.
+
 ## Decisions this plan makes where the design was silent
 
 Each was needed once the real templates and the existing code were read. Raise any you disagree with before starting.
@@ -65,10 +67,42 @@ Each was needed once the real templates and the existing code were read. Raise a
 | Education gap | More than 6 months between one entry's end and the next entry's start | School holidays are shorter. Staff should confirm the number |
 | National ID format | `12/ABCDEF(N)123456`. A typed ID that cannot be put in this form is refused, and the township letters must be typed in English | One consistent format needs a rule; Burmese township letters need a lookup table that does not exist yet |
 | Honorifics | One leading U, Daw, Maung, Mg, Ma or Ko is removed from a typed name when a name is left. A doubled word (Maung Maung, Ma Ma Lay) is kept as a name. A typed name that is already the name on the case record is kept whole, so a person whose name begins with Maung, Ma or Ko can be entered. The comparison with the record applies the same rule to both sides | The rule runs on every save, so it must not eat names |
-| **Open question for the owner:** names on school forms | A name read from the case record prints on a school form exactly as staff typed it there, honorific included. This plan does not change the case record's person form and does not strip anything from record names | Whether the record should hold names without honorifics, or school forms should strip them, is the owner's call. Until decided, staff type names on the case record the way they should print |
+| Names on school forms (decided, see the next table) | A name read from the case record prints on a school form as staff typed it there, honorific included. The record keeps it in capitals with single spaces. This plan does not change the case record's person form and does not strip anything from record names | The owner confirmed it. Staff type names on the case record the way they should print |
 | Replacing a scan | The entry screen can replace a translation's scan, under the same type and size rules. An approved document returns to entered. The old file stays in the media folder | A wrong page uploaded by mistake must be correctable without the admin |
-| What `prepare_template` cleans and refuses | It blanks the author, last editor, title, company and manager in the document properties and removes the folder path Excel saves in the workbook. It refuses a file with tracked changes, comments, footnote or endnote text, cell comments or inline strings | The filling engine never reads those parts, so a past student's data could stay in them unseen |
-| Deleting from the case record | Deleting a person or business empties the document's subject link and the checks then block. Deleting an application deletes its school forms | The existing delete screens must keep working |
+| What `prepare_template` cleans and refuses | It blanks the author, last editor, title, subject, keywords, description, category, company and manager in the document properties and removes the folder path Excel saves in the workbook. It refuses a file with tracked changes, comments, footnote or endnote text, cell comments, inline strings, custom document properties or a preview picture. An upload in the admin is refused for the same hidden content | The filling engine never reads those parts, so a past student's data could stay in them unseen |
+| Deleting from the case record | Deleting a person or business empties the document's subject link and the checks then block. An application that has documents cannot be deleted by itself, and its school cannot be changed (owner, Milestone B; the plan first said that its forms go with it) | The existing delete screens must keep working |
+
+### Decided by the owner while Milestones A and B were built
+
+| Topic | Decision | Why |
+|---|---|---|
+| Names on school forms | Printed as typed on the case record, in capitals, honorific included. This closes the open question above | Staff type names there the way they should print |
+| Approving | An approval is refused when the document changed since the review screen was opened. The screen sends a digest of what it showed, in a field named `seen` | A translator approves only what they saw |
+| Accounts that approved a document | Cannot be deleted, only switched off | Their name is on the document |
+| Templates | Nobody deletes a template in the admin. Numbered rows must run from 1 with the same fields in every row | Generated files point at their template, and a skipped row or field would be left out without a word |
+| Row minimums on the personal record | Kept as they are, and explained in the code | The form keeps its blank lines |
+| Layout of the personal record | The name starts right after its label. Page 2 always starts on a new page. Empty rows keep their date marks | The spaces before the name pushed a long name onto a second line, and page 2 moved with the number of rows |
+| Translator without a katakana name | Cannot approve a translation until an administrator fills it in. School forms do not need it (Task 31) | The tax certificate prints it, and a blank could go unnoticed |
+| Printed name changed after an approval | A newly generated file prints the current name. Files already generated stay as they are | A corrected spelling needs no new approval |
+
+### Left open by the reviews of Milestones A and B
+
+Small points, none of them blocking. Those with a task are written into it.
+
+| Point | Where |
+|---|---|
+| The digest behind `seen` does not cover the scan, and its description claims more than it covers | Task 32 |
+| No test fails when the row lock in `workflow.lock` is removed | Task 31 |
+| No test checks that a committed recipe holds positions and placeholders only | Task 33 |
+| The review screen says "a translator approves this document" to a translator when its values cannot be read | Task 32 |
+| `generated_path` keeps a fixed file name, which a storage that overwrites files would replace | Plan 4, with Supabase Storage |
+| A generated file or a replaced scan that no row names any more can stay in the media folder | Plan 4, with the removal of orphan files |
+| Two staff typing the same translation at the same time: the later save wins. Each save is in the audit log | No task yet |
+| Generation does not repeat the search for hidden content that the upload makes | No task yet |
+| "Last change" in the approval queue does not move when only the case record changes | No task yet |
+| `start_page`: an unclosed `<w:pPr>` gives a general error message, a shaded empty paragraph counts as empty, and nested tables are not tested with it | When `documents/filling/recipe.py` is next changed |
+| The seed migrations read the live `documents/catalogue.py`: once a seed is merged, a change to its entry needs a new data migration | Rule for every later change |
+| Amounts are accepted with commas between groups of three only. `12,00,000` is refused with a message, never misread | Staff confirm in Task 36 |
 
 ## Prerequisites
 
@@ -92,9 +126,9 @@ Each was needed once the real templates and the existing code were read. Raise a
 - **Clean working tree.** Where a step expects `git status --short` to show nothing, it shows nothing; a step that says "or only `?? .claude/`" was written before that folder was ignored. Anything shown is a file that should have been committed or should not exist.
 - **Push.** Pushing a branch and opening its pull request happens at the end of each milestone, and only after the user says to.
 - **CI.** Runs on every pull request: tests on PostgreSQL 16, the system check, the migration check, the Docker build and the private-file guard. Every migration and every JSON query in this plan must work on both SQLite and PostgreSQL; the plan uses no database-specific feature.
-- **Before every commit.** Run `git status` and `git diff --staged`, read them, and confirm no personal data.
-- **Commit messages.** End each with the trailer line `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`.
-- **Test counts.** "Expected: `N passed`" was measured when this plan was written. If an earlier task was changed in review the number may differ; the exit code is what counts.
+- **Before every commit.** Run `git status` and `git diff --staged`, read them, and confirm no personal data. Then run both reviews of the mandatory review gate in `CLAUDE.md`, in its order, and commit only when both approve: from the Bash tool, as a command of its own. The commit steps below do not repeat this.
+- **Commit messages.** End each with the `Co-Authored-By` trailer of the Claude model that does the work. The commit steps below show the one in use when the plan was written.
+- **Test counts.** "Expected: `N passed`" was measured when this plan was written; for Tasks 27 to 33 and 36 it was measured again on 2027-01-01, on SQLite, by applying those tasks to a copy of `dev`. If an earlier task was changed in review the number may differ; the exit code is what counts.
 
 ## File structure
 
@@ -124,7 +158,7 @@ nm-portal/
     context.py                     the values a document prints: from the record, typed, or from the portal
     workflow.py                    approve, send back, reopen
     staleness.py                   record_changed(): marks documents out of date and logs a withdrawn approval
-    checks.py                      the registry of checks and the six checks of this plan
+    checks.py                      the registry of checks and the checks of this plan
     pdf.py                         LibreOffice conversion
     generation.py                  fill the newest template, store the Office file and the PDF
     display.py                     a document's values as text for the review screen
@@ -174,7 +208,7 @@ nm-portal/
     test_staleness.py, test_checks.py, test_pdf.py, test_generation.py, test_document_views.py
     test_end_to_end_personal_record.py, test_recipes.py
     test_conversions.py, test_uploads.py, test_entry.py, test_checks_translation.py
-    test_translation_views.py, test_end_to_end_tax_certificate.py
+    test_translation_approval.py, test_translation_views.py, test_end_to_end_tax_certificate.py
   private/                         git-ignored: real templates, prepared templates, media, acceptance outputs
   docs/superpowers/decisions/2026-12-plan-2-acceptance.md   result of the by-hand acceptance run
 ```
@@ -3562,6 +3596,8 @@ Two things happen whatever the recipe says:
 | `set_drawing_text` | Sets drawing text number `index` |
 
 The real recipes are written in Tasks 25 and 33.
+
+Added in Milestone B: the operation `start_page`. The paragraph that holds Word text number `index` starts a new page, and the empty paragraphs right before it are removed.
 
 **Files:**
 - Create: `documents/filling/recipe.py`, `documents/management/commands/prepare_template.py`
@@ -7120,6 +7156,8 @@ Expected: FAIL, with `FileNotFoundError` for `personal-record-edo.json`.
 
 - [ ] **Step 3: Write the recipe**
 
+The committed file has two operations that this listing lacks: text 13 is blanked, so the name starts right after its label, and `start_page` on text 146 puts page 2 on a new page.
+
 Create `documents/recipes/personal-record-edo.json`:
 
 ```json
@@ -7792,6 +7830,19 @@ with:
 from documents.catalogue import PERSONAL_RECORD, TAX_CERTIFICATE
 ```
 
+In `tests/test_catalogue.py`, replace:
+
+```python
+seed = importlib.import_module("documents.migrations.0002_seed_personal_record")
+```
+
+with:
+
+```python
+seed = importlib.import_module("documents.migrations.0002_seed_personal_record")
+tax_seed = importlib.import_module("documents.migrations.0004_seed_tax_certificate")
+```
+
 Add to the end of `tests/test_catalogue.py`:
 
 ```python
@@ -7807,6 +7858,28 @@ def test_the_seed_creates_the_standard_tax_certificate():
     assert variant.document_type.kind == "translation"
     assert variant.document_type.core_fields == ["taxpayer_name", "taxpayer_national_id", "issue_date"]
     variant.full_clean()
+
+
+def test_undoing_the_tax_certificate_seed_leaves_another_variant():
+    document_type = DocumentType.objects.get(code="tax-certificate")
+    other = Variant.objects.create(
+        document_type=document_type, name="Test City", field_list=TAX_CERTIFICATE["field_list"]
+    )
+
+    tax_seed.remove(apps, None)
+
+    assert list(Variant.objects.filter(document_type__code="tax-certificate")) == [other]
+    other.delete()
+    tax_seed.remove(apps, None)
+    assert not DocumentType.objects.filter(code="tax-certificate").exists()
+
+
+def test_the_tax_certificate_seed_stops_at_a_type_of_this_code_that_is_not_a_translation():
+    tax_seed.remove(apps, None)
+    DocumentType.objects.create(code="tax-certificate", name="Made by hand", kind="school_form")
+
+    with pytest.raises(RuntimeError, match="is not a translation"):
+        tax_seed.add(apps, None)
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
@@ -7897,6 +7970,12 @@ def add(apps, schema_editor):
             "core_fields": TAX_CERTIFICATE["core_fields"],
         },
     )
+    if document_type.kind != TAX_CERTIFICATE["kind"]:
+        # Someone made a type with this code by hand, of another kind: its
+        # variant would be one the portal's own rules refuse.
+        raise RuntimeError(
+            f"A document type with the code {TAX_CERTIFICATE['code']} exists and is not a translation."
+        )
     Variant.objects.get_or_create(
         document_type=document_type,
         name=TAX_CERTIFICATE["variant"],
@@ -7905,11 +7984,15 @@ def add(apps, schema_editor):
 
 
 def remove(apps, schema_editor):
-    # A variant that already has a document or a template stays, and so does its type.
+    # Only the variant this migration seeds is removed. One that already has
+    # a document or a template stays, and so does its type.
     Variant = apps.get_model("documents", "Variant")
     DocumentType = apps.get_model("documents", "DocumentType")
     Variant.objects.filter(
-        document_type__code=TAX_CERTIFICATE["code"], documents__isnull=True, templates__isnull=True
+        document_type__code=TAX_CERTIFICATE["code"],
+        name=TAX_CERTIFICATE["variant"],
+        documents__isnull=True,
+        templates__isnull=True,
     ).delete()
     DocumentType.objects.filter(code=TAX_CERTIFICATE["code"], variants__isnull=True).delete()
 
@@ -7984,7 +8067,7 @@ def tax_certificate(student, values=None):
 .venv\Scripts\python -m pytest tests/test_catalogue.py -q
 ```
 
-Expected: `4 passed`, exit code 0.
+Expected: `12 passed`, exit code 0.
 
 ```powershell
 .venv\Scripts\python manage.py makemigrations --check --dry-run
@@ -8012,6 +8095,8 @@ git commit -m "feat: seed the tax certificate" -m "Co-Authored-By: Claude Fable 
 
 `save_values(document, raw)` is the one place typed values are stored. It reads the record's value for every field that is compared with the record and hands those to the conversions, so a name that is already the record's is kept whole. It converts, parses against the field list, and stores only when everything fits. The first save moves a document from uploaded to entered. A save that changes an approved document reopens it (spec section 8); a save that changes nothing leaves the approval alone. It returns the errors by field and the names of the fields that changed, which the view writes to the audit log.
 
+The save and the reopening it causes are kept or undone together, under the row lock the workflow uses. What changed is worked out from the stored row, not from the copy the view loaded. The whole stored object is replaced, so a key that is no longer in the field list goes: the `stored_values` check blocks a document that still has one, and saving again is how staff clear it.
+
 **Files:**
 - Create: `documents/entry.py`
 - Test: `tests/test_entry.py`
@@ -8027,7 +8112,7 @@ import pytest
 
 from documents import checks, workflow
 from documents.entry import save_values
-from documents.models import GeneratedFile
+from documents.models import Document, GeneratedFile
 
 from .factories import TAX_VALUES, add_template, make_case, tax_certificate, translator
 from .office import para
@@ -8121,6 +8206,60 @@ def test_saving_an_approved_document_without_changes_keeps_the_approval():
     document.refresh_from_db()
     assert (errors, changed) == ({}, [])
     assert document.status == "approved"
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        dict(TAX_VALUES, old_field="no longer in the field list"),
+        dict(TAX_VALUES, years="not a list"),
+        ["not an object"],
+        dict(TAX_VALUES, years=[dict(TAX_VALUES["years"][0], income=12000000.0), *TAX_VALUES["years"][1:]]),
+    ],
+)
+def test_saving_again_repairs_stored_values_that_do_not_fit(stored):
+    document = tax_certificate(make_case(), values=stored)
+    assert [r.code for r in checks.run(document)] == ["stored_values"]
+
+    errors, changed = save_values(document, typed())
+
+    document.refresh_from_db()
+    assert errors == {} and changed
+    assert document.values == TAX_VALUES
+    assert checks.run(document) == []
+
+
+def test_what_changed_is_measured_against_the_stored_row():
+    document = tax_certificate(make_case(), values=copy.deepcopy(TAX_VALUES))
+    in_hand = Document.objects.get(pk=document.pk)
+    save_values(document, typed(letter_number="102"))
+    workflow.approve(document, translator())
+
+    # This copy was loaded before the change and the approval.
+    errors, changed = save_values(in_hand, typed(letter_number="101"))
+
+    document.refresh_from_db()
+    assert (errors, changed) == ({}, ["letter_number"])
+    assert (document.status, document.values["letter_number"]) == ("entered", "101")
+
+
+def test_the_approval_stands_when_the_new_values_cannot_be_saved(monkeypatch):
+    document = tax_certificate(make_case(), values=copy.deepcopy(TAX_VALUES))
+    workflow.approve(document, translator())
+    really_save = Document.save
+
+    def save(self, *args, **kwargs):
+        # The reopening is saved first, then the values: only the second fails.
+        if "values" in kwargs["update_fields"]:
+            raise RuntimeError("the save failed")
+        really_save(self, *args, **kwargs)
+
+    monkeypatch.setattr(Document, "save", save)
+    with pytest.raises(RuntimeError):
+        save_values(document, typed(letter_number="102"))
+
+    stored = Document.objects.get(pk=document.pk)
+    assert (stored.status, stored.values) == ("approved", TAX_VALUES)
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
@@ -8138,10 +8277,20 @@ Create `documents/entry.py`:
 ```python
 """Save the values staff type for a document."""
 
+import json
+
+from django.db import transaction
+
 from . import paths, workflow
 from .conversions import convert_values
 from .fieldlist import parse_values
 from .models import Document
+
+
+def _stored_form(value):
+    """A value as it is stored. To Python 12 equals 12.0 and 1 equals True,
+    but only the first of each fits an integer field."""
+    return json.dumps(value, sort_keys=True)
 
 
 def save_values(document, raw):
@@ -8162,15 +8311,26 @@ def save_values(document, raw):
     errors = {**parse_errors, **errors}
     if errors:
         return errors, []
-    before = document.values or {}
-    changed = sorted(name for name in clean if clean[name] != before.get(name))
-    if changed:
-        workflow.reopen(document)
-    if changed or document.status == Document.Status.UPLOADED:
-        document.values = clean
-        if document.status == Document.Status.UPLOADED:
-            document.status = Document.Status.ENTERED
-        document.save(update_fields=["values", "status", "updated_at"])
+    with transaction.atomic():
+        # The copy in hand may be older than the row: what changed is
+        # measured against what is stored now, and the row is held.
+        workflow.lock(document)
+        document.refresh_from_db(fields=["values"])
+        stored = document.values
+        before = stored if isinstance(stored, dict) else {}
+        # A stored key the field list no longer has counts as a change too.
+        changed = sorted(
+            name
+            for name in clean.keys() | before.keys()
+            if _stored_form(clean.get(name)) != _stored_form(before.get(name))
+        )
+        if changed:
+            workflow.reopen(document)
+        if _stored_form(stored) != _stored_form(clean) or document.status == Document.Status.UPLOADED:
+            document.values = clean
+            if document.status == Document.Status.UPLOADED:
+                document.status = Document.Status.ENTERED
+            document.save(update_fields=["values", "status", "updated_at"])
     return {}, changed
 ```
 
@@ -8180,7 +8340,7 @@ def save_values(document, raw):
 .venv\Scripts\python -m pytest tests/test_entry.py -q
 ```
 
-Expected: `6 passed`, exit code 0.
+Expected: `12 passed`, exit code 0.
 
 - [ ] **Step 5: Commit**
 
@@ -8198,18 +8358,20 @@ git commit -m "feat: save typed values with conversion and reopening" -m "Co-Aut
 
 ---
 
-### Task 31: Checks for typed values
+### Task 31: Checks for typed values, and the katakana name
 
 Two more checks join the registry:
 
 - **A typed value differs from the case record** (blocking). For each field with a `compare` path, the typed value is compared with the record. Capitals and spacing are ignored. A national ID on the record is put in the same form first. A name is the same when the two are equal as typed or equal after the name rule has been applied to both, so "U ..." on the record matches the name typed without it, and a name that really begins with Maung matches itself. A record with nothing to compare against also blocks: staff have to fill the case record first.
-- **The tax certificate's subject must be the sponsor** (blocking).
+- **The tax certificate's subject must be the sponsor** of the same case (blocking).
+
+Approving a translation also needs the translator's name in katakana, because the tax certificate prints it. `workflow.approve` refuses without it, and `generate` refuses when it was emptied after the approval. School forms do not need it. A newly generated file prints the name as it is now, not as it was at the approval: that is the owner's decision, and a test records it. The same new test file holds the missing test of the row lock in `workflow.lock`.
 
 `differs_from_record` skips a field that has not been typed yet; the required check already reports it.
 
 **Files:**
-- Modify: `documents/checks.py`
-- Test: `tests/test_checks_translation.py`
+- Modify: `documents/checks.py`, `documents/workflow.py`, `documents/generation.py`
+- Test: `tests/test_checks_translation.py`, `tests/test_translation_approval.py`
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -8221,6 +8383,7 @@ import copy
 import pytest
 from django.utils import timezone
 
+from cases.models import Person, Student
 from documents import checks
 
 from .factories import TAX_VALUES, make_case, personal_record, tax_certificate
@@ -8323,6 +8486,15 @@ def test_the_tax_certificate_must_be_the_sponsors(document):
     assert len(results(document, "subject_is_sponsor")) == 1
 
 
+def test_the_sponsor_of_another_case_is_refused(document):
+    document.subject_person = Person.objects.create(
+        student=Student.objects.create(intake="2027-04"), role="father", name_en="Test Person Two",
+        is_sponsor=True, national_id="12/TESTAB(N)123456",
+    )
+
+    assert [r.level for r in results(document, "subject_is_sponsor")] == ["blocking"]
+
+
 def test_other_documents_are_not_asked_about_the_sponsor():
     form = personal_record(make_case())
 
@@ -8336,21 +8508,104 @@ def test_a_translation_gets_no_passport_or_education_warnings(document):
     assert results(document, "passport_expiry") == []
 ```
 
+Create `tests/test_translation_approval.py`:
+
+```python
+import copy
+
+import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
+from documents import context, pdf, workflow
+from documents.generation import GenerationError, generate
+
+from .factories import TAX_VALUES, add_template, make_case, personal_record, tax_certificate, translator
+from .office import para
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def document():
+    return tax_certificate(make_case(), values=copy.deepcopy(TAX_VALUES))
+
+
+def without_katakana():
+    user = translator()
+    user.printed_name_kana = " "
+    user.save()
+    return user
+
+
+def test_a_translation_needs_the_katakana_name(document):
+    with pytest.raises(workflow.WorkflowError, match="katakana"):
+        workflow.approve(document, without_katakana())
+
+    document.refresh_from_db()
+    assert document.status == "entered"
+
+
+def test_a_school_form_does_not_need_the_katakana_name():
+    form = personal_record(make_case())
+
+    workflow.approve(form, without_katakana())
+
+    assert form.status == "approved"
+
+
+def test_a_katakana_name_emptied_after_the_approval_stops_generation(document, tmp_path, monkeypatch):
+    monkeypatch.setattr(pdf, "available", lambda: False)
+    add_template(document.variant, tmp_path, para("{{taxpayer_name}} {{translator_name_kana}}"))
+    user = translator()
+    workflow.approve(document, user)
+    user.printed_name_kana = ""
+    user.save()
+
+    with pytest.raises(GenerationError, match="katakana"):
+        generate(document, user)
+    assert document.generated_files.count() == 0
+
+
+def test_a_printed_name_corrected_after_the_approval_is_the_one_printed(document):
+    user = translator()
+    workflow.approve(document, user)
+    user.printed_name = "TEST TRANSLATOR CORRECTED"
+    user.save()
+
+    document.refresh_from_db()
+    assert document.status == "approved"
+    assert context.build(document)[0]["translator_name"] == "TEST TRANSLATOR CORRECTED"
+
+
+def test_the_row_is_locked_while_a_document_is_approved(document):
+    user = translator()
+
+    with CaptureQueriesContext(connection) as queries:
+        workflow.approve(document, user)
+
+    reads = [q["sql"] for q in queries if q["sql"].startswith("SELECT") and '"documents_document"' in q["sql"]]
+    assert len(reads) == 1
+    if connection.features.has_select_for_update:
+        # PostgreSQL in CI proves the lock; SQLite has no row locks to ask for.
+        assert "FOR UPDATE" in reads[0]
+```
+
 - [ ] **Step 2: Run the tests to verify they fail**
 
 ```powershell
-.venv\Scripts\python -m pytest tests/test_checks_translation.py -q
+.venv\Scripts\python -m pytest tests/test_checks_translation.py tests/test_translation_approval.py -q
 ```
 
-Expected: FAIL, on an assertion: no check reports the difference yet.
+Expected: FAIL, on assertions: no check reports the difference yet, and nothing asks for the katakana name. The tests of the row lock and of the corrected name pass already: they record what Milestone B built.
 
-- [ ] **Step 3: Write the two checks**
+- [ ] **Step 3: Write the two checks and the katakana rule**
 
 In `documents/checks.py`, add one import. Replace:
 
 ```python
 from . import context, paths
-from .fieldlist import missing_required
+from .fieldlist import is_group, is_typed, missing_required, parse_values
 ```
 
 with:
@@ -8358,7 +8613,7 @@ with:
 ```python
 from . import context, paths
 from .conversions import english_name, national_id
-from .fieldlist import missing_required
+from .fieldlist import is_group, is_typed, missing_required, parse_values
 ```
 
 Add to the end of `documents/checks.py`:
@@ -8406,28 +8661,108 @@ def differs_from_record(document, scalars, groups):
     return results
 
 
+# Document types that must be the sponsor's own paper.
+SPONSOR_PAPERS = {"tax-certificate"}
+
+
 @check
 def subject_is_sponsor(document, scalars, groups):
-    if document.document_type.code != "tax-certificate":
+    if document.document_type.code not in SPONSOR_PAPERS:
         return []
     person = document.subject_person
-    if person is not None and person.is_sponsor:
+    if person is not None and person.is_sponsor and person.student_id == document.student_id:
         return []
     return [Result(BLOCKING, "subject_is_sponsor", "The tax certificate must be the sponsor's.")]
+```
+
+In `documents/workflow.py`, replace:
+
+```python
+from .models import Document
+```
+
+with:
+
+```python
+from .models import Document, DocumentType
+```
+
+In `documents/workflow.py`, replace:
+
+```python
+            "Your printed name is not set. An administrator adds it in the admin before you approve."
+        )
+```
+
+with:
+
+```python
+            "Your printed name is not set. An administrator adds it in the admin before you approve."
+        )
+    if document.document_type.kind == DocumentType.Kind.TRANSLATION and not user.printed_name_kana.strip():
+        raise WorkflowError(
+            "Your printed name in katakana is not set. "
+            "An administrator adds it in the admin before you approve a translation."
+        )
+```
+
+In `documents/generation.py`, replace:
+
+```python
+from .models import Document, GeneratedFile
+```
+
+with:
+
+```python
+from .models import Document, DocumentType, GeneratedFile
+```
+
+In `documents/generation.py`, replace:
+
+```python
+BAD_FIELD_LIST = "This form's field list is not valid. An administrator has to correct it."
+```
+
+with:
+
+```python
+NO_KATAKANA_NAME = (
+    "The translator who approved this document has no printed name in katakana. "
+    "An administrator sets the name on the translator's account."
+)
+BAD_FIELD_LIST = "This form's field list is not valid. An administrator has to correct it."
+```
+
+In `documents/generation.py`, replace:
+
+```python
+        raise GenerationError([NO_PRINTED_NAME])
+```
+
+with:
+
+```python
+        raise GenerationError([NO_PRINTED_NAME])
+    if (
+        document.document_type.kind == DocumentType.Kind.TRANSLATION
+        and not approver.printed_name_kana.strip()
+    ):
+        raise GenerationError([NO_KATAKANA_NAME])
 ```
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 ```powershell
-.venv\Scripts\python -m pytest tests/test_checks_translation.py tests/test_checks.py -q
+.venv\Scripts\python -m pytest tests/test_checks_translation.py tests/test_translation_approval.py tests/test_checks.py tests/test_workflow.py tests/test_generation.py -q
 ```
 
-Expected: `30 passed`, exit code 0.
+Expected: `114 passed`, exit code 0.
 
 - [ ] **Step 5: Commit**
 
 ```powershell
-git add documents/checks.py tests/test_checks_translation.py
+git add documents/checks.py documents/workflow.py documents/generation.py tests/test_checks_translation.py tests/test_translation_approval.py
 git status
 git diff --staged
 ```
@@ -8435,7 +8770,7 @@ git diff --staged
 Read the status and the diff. Confirm that only the files of this task are staged, that nothing under `private/` is staged, and that no real name, number or date appears anywhere in the diff.
 
 ```powershell
-git commit -m "feat: check typed values against the case record and the sponsor" -m "Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>"
+git commit -m "feat: check typed values against the case record and the sponsor, and ask for the katakana name" -m "Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>"
 ```
 
 ---
@@ -8451,11 +8786,19 @@ git commit -m "feat: check typed values against the case record and the sponsor"
 
 The entry form is not a model form: its fields come from JSON. A group's inputs are named `years__1__income`, `years__2__income`. Errors from `save_values` are put back on the input they belong to. The scan is shown in a frame on the same page, which Django forbids by default; `ScanView` alone allows framing by the portal's own pages.
 
+Four more rules, taken from how Milestone B's screens were built:
+
+- **The scan is part of what a translator approves.** The digest behind the Approve button covers the scan's stored name, so a scan replaced after the review screen was opened refuses the approval.
+- **The entry screen opens on values that do not fit.** It shows what it can read and leaves the rest empty, because saving is how such a document is repaired. When the variant's field list itself is not valid there is no form to build, so staff are sent to the review screen with the reason.
+- **A scan is a personal document.** It is opened before its row is written to the audit log, a missing file is "not found", and no browser or proxy keeps it.
+- **A wrong start is refused at once.** This plan has no screen to change whose document it is or to delete it, and a student has one of each. So the form refuses a tax certificate that is not the sponsor's, and a document that is compared with a business when no business is chosen.
+- **A scan is stored before its row is saved.** When the row is not saved after all, the file is taken out of storage again. Two requests that start the same translation at once give one document and one message.
+
 Not in this plan: changing whose document it is after it was started, and deleting a document. Both are listed for Plan 3.
 
 **Files:**
 - Create: `documents/translation_forms.py`, `documents/translation_views.py`, `documents/templates/documents/document_entry.html`
-- Modify: `documents/urls.py`, `documents/templates/documents/document_detail.html`, `cases/templates/cases/student_detail.html`
+- Modify: `documents/display.py`, `documents/urls.py`, `documents/templates/documents/document_detail.html`, `cases/templates/cases/student_detail.html`
 - Test: `tests/test_translation_views.py`
 
 - [ ] **Step 1: Write the failing tests**
@@ -8464,17 +8807,21 @@ Create `tests/test_translation_views.py`:
 
 ```python
 import copy
+from pathlib import Path
 
 import pytest
+from django.conf import settings as portal_settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
 from audit.models import AuditLog
 from cases.models import Business
 from documents import workflow
-from documents.models import Document
+from documents.models import Document, Variant
+from documents.translation_forms import TranslationStartForm
 
 from .factories import TAX_VALUES, make_case, staff, tax_certificate, tax_certificate_variant, translator
+from .test_document_views import CHANGED_SINCE_OPENED, failing_record, seen_on_page
 
 pytestmark = pytest.mark.django_db
 
@@ -8501,6 +8848,12 @@ def start_data(student, scan):
         "subject_business": business.pk,
         "scan": scan,
     }
+
+
+def stored_scans(student):
+    """The names of the files in the student's folder of scans."""
+    folder = Path(portal_settings.MEDIA_ROOT) / "scans" / str(student.pk)
+    return sorted(path.name for path in folder.rglob("*") if path.is_file())
 
 
 def form_data(**changes):
@@ -8551,6 +8904,75 @@ def test_a_scan_of_the_wrong_kind_or_a_second_document_is_refused(signed_in, stu
     again = signed_in.post(start, data)
     assert b"already has this document" in again.content
     assert Document.objects.count() == 1
+
+
+def test_a_translation_started_twice_at_the_same_moment_is_a_form_error(signed_in, student, monkeypatch):
+    tax_certificate(student)  # the other request's document, saved after this one's check
+    really_started = TranslationStartForm.already_started
+    answers = iter([False])  # what the check saw, a moment too early
+
+    def already_started(self, variant):
+        return next(answers, really_started(self, variant))
+
+    monkeypatch.setattr(TranslationStartForm, "already_started", already_started)
+    before = stored_scans(student)
+
+    response = signed_in.post(
+        reverse("documents:start_translation", args=[student.pk]),
+        start_data(student, SimpleUploadedFile("scan.pdf", PDF)),
+    )
+
+    assert response.status_code == 200
+    assert b"already has this document" in response.content
+    assert Document.objects.count() == 1
+    assert stored_scans(student) == before
+
+
+def test_no_scan_is_kept_when_its_audit_row_fails(signed_in, student, monkeypatch):
+    monkeypatch.setattr("documents.views.record", failing_record)
+
+    with pytest.raises(RuntimeError):
+        signed_in.post(
+            reverse("documents:start_translation", args=[student.pk]),
+            start_data(student, SimpleUploadedFile("scan.pdf", PDF)),
+        )
+
+    assert Document.objects.count() == 0
+    assert stored_scans(student) == []
+
+
+def test_a_tax_certificate_cannot_start_without_a_business(signed_in, student):
+    data = start_data(student, SimpleUploadedFile("scan.pdf", PDF))
+    data["subject_business"] = ""
+
+    response = signed_in.post(reverse("documents:start_translation", args=[student.pk]), data)
+
+    assert b"Choose the business" in response.content
+    assert Document.objects.count() == 0
+
+
+def test_a_tax_certificate_cannot_start_for_someone_who_is_not_the_sponsor(signed_in, student):
+    mother = student.people.get(role="mother")
+    data = start_data(student, SimpleUploadedFile("scan.pdf", PDF))
+    data["subject_person"] = mother.pk
+    data["subject_business"] = Business.objects.create(person=mother, name="Example Shop").pk
+
+    response = signed_in.post(reverse("documents:start_translation", args=[student.pk]), data)
+
+    assert b"This document must be the sponsor" in response.content
+    assert Document.objects.count() == 0
+
+
+def test_a_translation_with_a_field_list_that_is_not_valid_cannot_start(signed_in, student):
+    Variant.objects.filter(pk=tax_certificate_variant().pk).update(field_list=[{"name": "Bad Name"}])
+
+    response = signed_in.post(
+        reverse("documents:start_translation", args=[student.pk]),
+        start_data(student, SimpleUploadedFile("scan.pdf", PDF)),
+    )
+
+    assert b"field list is not valid" in response.content
+    assert Document.objects.count() == 0
 
 
 def test_a_business_of_another_person_is_refused(signed_in, student):
@@ -8609,6 +9031,53 @@ def test_a_value_that_does_not_fit_is_shown_on_its_field_and_nothing_is_saved(si
     assert (document.status, document.values) == ("uploaded", {})
 
 
+@pytest.mark.parametrize(
+    "stored",
+    [
+        ["not an object"],
+        dict(TAX_VALUES, years="not a list", letter_number={"a": 1}),
+        dict(TAX_VALUES, years=["not a row"], old_field="x"),
+    ],
+)
+def test_the_entry_screen_opens_on_stored_values_that_do_not_fit_and_repairs_them(signed_in, student, stored):
+    document = tax_certificate(student, values=stored)
+    edit = reverse("documents:edit", args=[document.pk])
+
+    response = signed_in.get(edit)
+    assert response.status_code == 200
+    assert b"do not fit its field list" in response.content
+
+    signed_in.post(edit, form_data())
+    document.refresh_from_db()
+    assert document.values == TAX_VALUES
+
+
+def test_a_field_list_that_is_not_valid_sends_staff_to_the_review_screen(signed_in, student):
+    document = tax_certificate(student)
+    Variant.objects.filter(pk=document.variant_id).update(field_list=[{"name": "Bad Name"}])
+    edit = reverse("documents:edit", args=[document.pk])
+
+    for response in (signed_in.get(edit, follow=True), signed_in.post(edit, form_data(), follow=True)):
+        assert response.redirect_chain[0][0] == reverse("documents:detail", args=[document.pk])
+        assert b"field list is not valid" in response.content
+
+
+def test_a_document_deleted_meanwhile_is_not_found(signed_in, student, monkeypatch):
+    document = tax_certificate(student)
+
+    def deleted_meanwhile(document):
+        raise Document.DoesNotExist("made up: deleted between the page and the action")
+
+    monkeypatch.setattr(workflow, "lock", deleted_meanwhile)
+
+    edit = signed_in.post(reverse("documents:edit", args=[document.pk]), form_data())
+    replace = signed_in.post(
+        reverse("documents:replace_scan", args=[document.pk]), {"scan": SimpleUploadedFile("scan.pdf", PDF)}
+    )
+    assert (edit.status_code, replace.status_code) == (404, 404)
+    assert len(stored_scans(student)) == 1
+
+
 def test_the_review_screen_shows_typed_values_checks_and_the_way_back_to_entry(signed_in, student):
     values = copy.deepcopy(TAX_VALUES)
     values["taxpayer_name"] = "SOMEBODY ELSE"
@@ -8641,9 +9110,21 @@ def test_the_scan_is_served_inline_to_signed_in_users_and_logged(signed_in, stud
     assert response["Content-Type"] == "application/pdf"
     assert response["X-Frame-Options"] == "SAMEORIGIN"
     assert "attachment" not in response.get("Content-Disposition", "")
+    assert response["Cache-Control"] == "private, no-store"
+    assert response["X-Content-Type-Options"] == "nosniff"
     assert b"".join(response.streaming_content) == PDF
     entry = AuditLog.objects.first()
     assert (entry.action, entry.target, entry.document) == ("view", "scan", document)
+
+
+def test_a_scan_that_is_not_in_storage_is_not_found_and_not_logged(signed_in, student):
+    document = tax_certificate(student)
+    document.scan.storage.delete(document.scan.name)
+
+    response = signed_in.get(reverse("documents:scan", args=[document.pk]))
+
+    assert response.status_code == 404
+    assert not AuditLog.objects.exists()
 
 
 def test_a_school_form_has_no_entry_screen_and_no_scan(signed_in, student):
@@ -8675,6 +9156,40 @@ def test_the_scan_can_be_replaced(signed_in, student):
     assert (document.status, document.approved_by, document.values) == ("entered", None, TAX_VALUES)
     entry = AuditLog.objects.filter(document=document, target="scan", action="update").get()
     assert entry.detail == "scan replaced"
+
+
+def test_a_scan_replaced_after_the_screen_was_opened_refuses_the_approval(client, student):
+    document = tax_certificate(student, values=copy.deepcopy(TAX_VALUES))
+    client.force_login(translator())
+    approve = reverse("documents:approve", args=[document.pk])
+    seen = seen_on_page(client, document)
+    client.post(
+        reverse("documents:replace_scan", args=[document.pk]), {"scan": SimpleUploadedFile("scan.jpg", JPEG)}
+    )
+
+    response = client.post(approve, {"seen": seen}, follow=True)
+
+    document.refresh_from_db()
+    assert document.status == "entered"
+    assert CHANGED_SINCE_OPENED in response.content
+    client.post(approve, {"seen": seen_on_page(client, document)})
+    document.refresh_from_db()
+    assert document.status == "approved"
+
+
+def test_the_old_scan_stays_when_the_audit_row_of_a_replacement_fails(signed_in, student, monkeypatch):
+    document = tax_certificate(student)
+    before = stored_scans(student)
+    monkeypatch.setattr("documents.views.record", failing_record)
+
+    with pytest.raises(RuntimeError):
+        signed_in.post(
+            reverse("documents:replace_scan", args=[document.pk]), {"scan": SimpleUploadedFile("scan.jpg", JPEG)}
+        )
+
+    document.refresh_from_db()
+    assert document.scan.read() == PDF
+    assert stored_scans(student) == before
 
 
 def test_a_replacement_of_the_wrong_kind_or_size_is_refused(signed_in, student, settings):
@@ -8713,7 +9228,7 @@ def test_replacing_a_scan_needs_sign_in_and_a_translation(client, signed_in, stu
 .venv\Scripts\python -m pytest tests/test_translation_views.py -q
 ```
 
-Expected: FAIL, with `NoReverseMatch` for `start_translation`.
+Expected: FAIL, with `ModuleNotFoundError` for `documents.translation_forms`.
 
 - [ ] **Step 3: Write the forms and the views**
 
@@ -8724,9 +9239,13 @@ from django import forms
 
 from cases.models import Business
 
-from .fieldlist import is_group, is_typed
+from .checks import SPONSOR_PAPERS
+from .fieldlist import is_group, is_typed, validate_field_list
+from .generation import BAD_FIELD_LIST
 from .models import Document, DocumentType, Variant
 from .uploads import check_scan
+
+ALREADY_STARTED = "This student already has this document."
 
 
 class TranslationStartForm(forms.Form):
@@ -8751,14 +9270,28 @@ class TranslationStartForm(forms.Form):
     def clean_scan(self):
         return check_scan(self.cleaned_data["scan"])
 
+    def already_started(self, variant):
+        return Document.objects.filter(
+            student=self.student, document_type=variant.document_type, application__isnull=True
+        ).exists()
+
     def clean(self):
         cleaned = super().clean()
         variant = cleaned.get("variant")
         person, business = cleaned.get("subject_person"), cleaned.get("subject_business")
-        if variant and Document.objects.filter(
-            student=self.student, document_type=variant.document_type, application__isnull=True
-        ).exists():
-            raise forms.ValidationError("This student already has this document.")
+        if variant and self.already_started(variant):
+            raise forms.ValidationError(ALREADY_STARTED)
+        if variant and validate_field_list(variant.field_list, variant.document_type.core_fields):
+            raise forms.ValidationError(BAD_FIELD_LIST)
+        # Refused here because nothing could correct it after the start.
+        if variant and person and variant.document_type.code in SPONSOR_PAPERS and not person.is_sponsor:
+            self.add_error(
+                "subject_person", "This document must be the sponsor's. The case record says who that is."
+            )
+        if variant and not business and "subject_business" not in self.errors:
+            compared = [field.get("source", {}).get("compare") or "" for field in variant.field_list]
+            if any(path.startswith("subject_business.") for path in compared):
+                self.add_error("subject_business", "Choose the business this document is about.")
         if person and business and business.person_id != person.pk:
             self.add_error("subject_business", "This business belongs to a different person.")
         return cleaned
@@ -8778,19 +9311,23 @@ class EntryForm(forms.Form):
 
     Every input is text: the conversion rules and the field list do the
     checking, so Myanmar numerals can be typed. A group shows `max` rows;
-    a row inside a group is named like years__2__income."""
+    a row inside a group is named like years__2__income. Stored values that
+    do not fit the field list are shown where they can be and left empty
+    where they cannot: saving this form is how they are repaired."""
 
     def __init__(self, *args, field_list, values=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.typed = [field for field in field_list if is_typed(field)]
-        values = values or {}
+        values = values if isinstance(values, dict) else {}
         for field in self.typed:
             if not is_group(field):
                 self._add(field["name"], field, values.get(field["name"]))
                 continue
-            rows = values.get(field["name"], [])
+            rows = values.get(field["name"])
+            rows = rows if isinstance(rows, list) else []
             for number in range(1, field["max"] + 1):
                 row = rows[number - 1] if number <= len(rows) else {}
+                row = row if isinstance(row, dict) else {}
                 for inner in field["fields"]:
                     self._add(f"{field['name']}__{number}__{inner['name']}", inner, row.get(inner["name"]))
 
@@ -8798,7 +9335,7 @@ class EntryForm(forms.Form):
         widget = forms.DateInput(attrs={"type": "date"}) if field["type"] == "date" else None
         self.fields[key] = forms.CharField(
             label=field["label"], required=False, widget=widget,
-            initial="" if initial is None else initial,
+            initial=initial if isinstance(initial, (str, int, float)) else "",
         )
 
     def raw(self):
@@ -8847,9 +9384,11 @@ class EntryForm(forms.Form):
 Create `documents/translation_views.py`:
 
 ```python
+import contextlib
+
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.decorators import method_decorator
@@ -8860,10 +9399,25 @@ from audit.models import AuditLog
 
 from . import checks, workflow
 from .entry import save_values
+from .fieldlist import validate_field_list
+from .generation import BAD_FIELD_LIST
 from .models import Document, DocumentType
-from .translation_forms import EntryForm, ScanForm, TranslationStartForm
+from .translation_forms import ALREADY_STARTED, EntryForm, ScanForm, TranslationStartForm
 from .uploads import content_type_of
 from .views import StartView, log
+
+
+@contextlib.contextmanager
+def discarding_scan(document):
+    """Saving a document writes its new scan to storage at once, before the
+    transaction ends. When it fails, no row names that file, so it is taken
+    out again. A file that cannot be removed must not hide why it failed."""
+    try:
+        yield
+    except BaseException:
+        with contextlib.suppress(Exception):
+            document.scan.delete(save=False)
+        raise
 
 
 class StartTranslationView(StartView):
@@ -8872,17 +9426,25 @@ class StartTranslationView(StartView):
 
     def form_valid(self, form):
         variant = form.cleaned_data["variant"]
-        with transaction.atomic():
-            document = Document.objects.create(
-                student=self.student,
-                document_type=variant.document_type,
-                variant=variant,
-                subject_person=form.cleaned_data["subject_person"],
-                subject_business=form.cleaned_data["subject_business"],
-                scan=form.cleaned_data["scan"],
-                status=Document.Status.UPLOADED,
-            )
-            log(self.request, AuditLog.Action.CREATE, document)
+        document = Document(
+            student=self.student,
+            document_type=variant.document_type,
+            variant=variant,
+            subject_person=form.cleaned_data["subject_person"],
+            subject_business=form.cleaned_data["subject_business"],
+            scan=form.cleaned_data["scan"],
+            status=Document.Status.UPLOADED,
+        )
+        try:
+            with discarding_scan(document), transaction.atomic():
+                document.save()
+                log(self.request, AuditLog.Action.CREATE, document)
+        except IntegrityError:
+            # Someone else started the same translation after this form was checked.
+            if not form.already_started(variant):
+                raise
+            form.add_error(None, ALREADY_STARTED)
+            return self.form_invalid(form)
         return redirect("documents:edit", pk=document.pk)
 
 
@@ -8893,10 +9455,15 @@ class EntryView(LoginRequiredMixin, View):
         if not request.user.is_authenticated:
             return self.handle_no_permission()
         self.document = get_object_or_404(
-            Document.objects.select_related("student", "document_type", "variant"),
+            Document.objects.select_related("student", "document_type", "variant__document_type"),
             pk=kwargs["pk"],
             document_type__kind=DocumentType.Kind.TRANSLATION,
         )
+        variant = self.document.variant
+        if validate_field_list(variant.field_list, variant.document_type.core_fields):
+            # No form can be built from it. The review screen can still open.
+            messages.error(request, BAD_FIELD_LIST)
+            return redirect("documents:detail", pk=self.document.pk)
         return super().dispatch(request, *args, **kwargs)
 
     def form(self, data=None):
@@ -8929,12 +9496,16 @@ class EntryView(LoginRequiredMixin, View):
     def post(self, request, pk):
         form = self.form(request.POST)
         if form.is_valid():
-            with transaction.atomic():
-                errors, changed = save_values(self.document, form.raw())
-                if not errors:
+            try:
+                with transaction.atomic():
+                    errors, changed = save_values(self.document, form.raw())
                     if changed:
                         log(request, AuditLog.Action.UPDATE, self.document, detail=", ".join(changed))
-                    return redirect("documents:detail", pk=self.document.pk)
+            except Document.DoesNotExist:
+                # Deleted between the page and the button.
+                raise Http404("No such document") from None
+            if not errors:
+                return redirect("documents:detail", pk=self.document.pk)
             form.add_errors(errors)
         return self.show(request, form)
 
@@ -8948,10 +9519,23 @@ class ScanView(LoginRequiredMixin, View):
         document = get_object_or_404(Document.objects.select_related("student"), pk=pk)
         if not document.scan:
             raise Http404("This document has no scan")
-        log(request, AuditLog.Action.VIEW, document, target="scan")
-        return FileResponse(
-            document.scan.open("rb"), content_type=content_type_of(document.scan.name)
-        )
+        # Opened before the view is logged: a file that is not in storage is
+        # not found, and no row says it was shown.
+        try:
+            opened = document.scan.open("rb")
+        except FileNotFoundError:
+            # The error names the place on disk, so it is not passed on.
+            raise Http404("No such file") from None
+        try:
+            log(request, AuditLog.Action.VIEW, document, target="scan")
+        except BaseException:
+            opened.close()
+            raise
+        response = FileResponse(opened, content_type=content_type_of(document.scan.name))
+        response["X-Content-Type-Options"] = "nosniff"
+        # A scan shows a person's details: no browser or proxy keeps it.
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class ReplaceScanView(LoginRequiredMixin, View):
@@ -8971,11 +9555,17 @@ class ReplaceScanView(LoginRequiredMixin, View):
             for message in form.errors.get("scan", []):
                 messages.error(request, message)
             return redirect("documents:edit", pk=document.pk)
-        with transaction.atomic():
-            document.scan = form.cleaned_data["scan"]
-            document.save(update_fields=["scan", "updated_at"])
-            workflow.reopen(document)
-            log(request, AuditLog.Action.UPDATE, document, target="scan", detail="scan replaced")
+        # Set before the block below, which on failure removes the scan the
+        # document has in hand: that must be the new one, never the old.
+        document.scan = form.cleaned_data["scan"]
+        try:
+            with discarding_scan(document), transaction.atomic():
+                workflow.reopen(document)
+                document.save(update_fields=["scan", "updated_at"])
+                log(request, AuditLog.Action.UPDATE, document, target="scan", detail="scan replaced")
+        except Document.DoesNotExist:
+            # Deleted between the page and the button.
+            raise Http404("No such document") from None
         messages.success(request, "The scan was replaced.")
         return redirect("documents:edit", pk=document.pk)
 ```
@@ -9041,7 +9631,54 @@ Create `documents/templates/documents/document_entry.html`:
 {% endblock %}
 ```
 
-- [ ] **Step 4: Add the URLs and the links**
+- [ ] **Step 4: Cover the scan in the digest, and add the URLs and the links**
+
+In `documents/display.py`, replace:
+
+```python
+    """A digest of everything the review screen shows of a document: which
+    variant it is, that variant's field list and the values built from the
+    record and from what was typed. The screen hands it to the Approve
+    button, and an approval is taken only while it is still the same, so a
+    translator never approves facts other than the ones they were shown.
+```
+
+with:
+
+```python
+    """A digest of what a translator approves: which variant it is, that
+    variant's field list, the scan, and the values built from the record and
+    from what was typed. The screen hands it to the Approve button, and an
+    approval is taken only while it is still the same, so a translator never
+    approves facts other than the ones they were shown. The check results
+    are left out: generating runs the checks again.
+```
+
+In `documents/display.py`, replace:
+
+```python
+        "variant": document.variant_id,
+```
+
+with:
+
+```python
+        "variant": document.variant_id,
+        # A scan's stored name is random, so a replaced scan has another one.
+        "scan": document.scan.name,
+```
+
+In `documents/templates/documents/document_detail.html`, replace:
+
+```html
+  {% elif not can_approve %}
+```
+
+with:
+
+```html
+  {% elif readable and not can_approve %}
+```
 
 Replace `documents/urls.py` (one import changed, four routes added at the end):
 
@@ -9121,18 +9758,18 @@ with:
 .venv\Scripts\python -m pytest tests/test_translation_views.py tests/test_document_views.py tests/test_views.py -q
 ```
 
-Expected: `67 passed`, exit code 0.
+Expected: `114 passed`, exit code 0.
 
 ```powershell
 .venv\Scripts\python -m pytest -q
 ```
 
-Expected: `425 passed`, exit code 0. Every test so far.
+Expected: `894 passed`, exit code 0. Every test so far.
 
 - [ ] **Step 6: Commit**
 
 ```powershell
-git add documents cases/templates/cases/student_detail.html tests/test_translation_views.py
+git add documents/translation_forms.py documents/translation_views.py documents/display.py documents/urls.py documents/templates/documents/document_entry.html documents/templates/documents/document_detail.html cases/templates/cases/student_detail.html tests/test_translation_views.py
 git status
 git diff --staged
 ```
@@ -9185,6 +9822,45 @@ with:
     ("tax-certificate.json", TAX_CERTIFICATE),
 ```
 
+In `tests/test_recipes.py`, replace:
+
+```python
+from documents.filling.placeholders import find
+```
+
+with:
+
+```python
+from documents.filling.placeholders import find
+from documents.filling.recipe import _check
+```
+
+Add to the end of `tests/test_recipes.py`:
+
+```python
+def test_every_committed_recipe_is_checked_here():
+    assert sorted(path.name for path in RECIPES.iterdir()) == sorted(name for name, _ in CASES)
+
+
+@pytest.mark.parametrize("name, entry", CASES)
+def test_the_recipe_holds_positions_and_placeholders_only(name, entry):
+    _check(load(name))  # raises RecipeError, as prepare_template would
+
+
+@pytest.mark.parametrize("name, entry", CASES)
+def test_the_recipe_prints_every_required_field_of_a_row(name, entry):
+    printed = set()
+    for operation in load(name)["operations"]:
+        printed |= {(p.group, p.name) for p in find(operation.get("text", "")) if p.group}
+
+    required = {
+        (group["name"], inner["name"])
+        for group in entry["field_list"] if group.get("repeat")
+        for inner in group["fields"] if inner.get("required")
+    }
+    assert required <= printed
+```
+
 - [ ] **Step 2: Run the tests to verify they fail**
 
 ```powershell
@@ -9234,7 +9910,7 @@ Create `documents/recipes/tax-certificate.json`:
 .venv\Scripts\python -m pytest tests/test_recipes.py -q
 ```
 
-Expected: `4 passed`, exit code 0.
+Expected: `9 passed`, exit code 0.
 
 - [ ] **Step 5: Write the end-to-end test**
 
@@ -9259,6 +9935,7 @@ from documents.models import Document, Template
 
 from .factories import TAX_VALUES, make_case, staff, tax_certificate_variant, translator
 from .office import make_xlsx
+from .test_document_views import seen_on_page
 from .test_translation_views import form_data
 
 pytestmark = pytest.mark.django_db
@@ -9275,9 +9952,17 @@ STRINGS = [
     "{{years.3.tax_paid}}",                                                              # 8
     '<si><t>翻訳者：{{translator_name}}</t><rPh sb="0" eb="3"><t>ホンヤクシャ</t></rPh></si>',  # 9
     "{{translator_name_kana}} {{officer_name}} {{reference_number}}",                    # 10
+    # An upload is refused unless every numbered row prints the same fields.
+    "{{years.2.year_from}}-{{years.2.year_to}}",                                         # 11
+    "{{years.3.year_from}}-{{years.3.year_to}}",                                         # 12
+    "{{years.2.income}}",                                                                # 13
+    "{{years.3.income}}",                                                                # 14
+    "{{years.1.tax_paid}}",                                                              # 15
+    "{{years.2.tax_paid}}",                                                              # 16
 ]
 CELLS = {"A1": 0, "A2": 1, "A3": 2, "A4": 3, "A5": 4, "A6": 5, "A7": 6, "B7": 7, "C7": 8,
-         "A8": 9, "A9": 10, "B8": "1"}
+         "A8": 9, "A9": 10, "B8": "1",
+         "A10": 11, "A11": 12, "B10": 13, "B11": 14, "C10": 15, "C11": 16}
 
 
 def add_tax_template(tmp_path):
@@ -9316,7 +10001,7 @@ def test_tax_certificate_from_the_scan_to_the_file(client, tmp_path, monkeypatch
 
     # The translator approves it, but the name does not match the record.
     client.force_login(checker)
-    client.post(reverse("documents:approve", args=[document.pk]))
+    client.post(reverse("documents:approve", args=[document.pk]), {"seen": seen_on_page(client, document)})
     blocked = client.post(generate, follow=True)
     assert "Taxpayer&#x27;s name differs from the case record.".encode() in blocked.content
     assert document.generated_files.count() == 0
@@ -9327,7 +10012,7 @@ def test_tax_certificate_from_the_scan_to_the_file(client, tmp_path, monkeypatch
     document.refresh_from_db()
     assert (document.status, document.values) == ("entered", TAX_VALUES)
     client.force_login(checker)
-    client.post(reverse("documents:approve", args=[document.pk]))
+    client.post(reverse("documents:approve", args=[document.pk]), {"seen": seen_on_page(client, document)})
     client.post(generate)
     generated = document.generated_files.get()
 
@@ -9373,7 +10058,7 @@ Check in the structure listing:
 - There is no line that starts with `refused:`, and no `formula` line.
 - The only `number` cells left are in column B (the row numbers of the table). D22 to E24 are no longer listed as numbers.
 - The one drawing text line shows the placeholder `{{seal_text}}`.
-- `part docProps/core.xml` shows 2 text nodes fewer than the same line for the source file, and `part xl/workbook.xml` is smaller than in the source (the saved folder path is gone).
+- `part docProps/core.xml` shows at least 2 text nodes fewer than the same line for the source file, and `part xl/workbook.xml` is smaller than in the source (the saved folder path is gone).
 
 Tell the user about the line `sheet 1 name:`. The sheet's name is not default wording, the recipe does not change it, and it is also repeated in `docProps/app.xml`. Only the user can say whether it is a label or a person's name.
 
@@ -9443,7 +10128,7 @@ Sign in at `http://localhost:8000/admin/`. On that user set the role to Translat
 
 - [ ] **Step 2: Upload the two prepared templates (user)**
 
-In the admin, Templates, add `private\templates\personal-record-edo.docx` to the personal record's Edo variant and `private\templates\tax-certificate.xlsx` to the tax certificate's standard variant. Both must be accepted without a validation message.
+In the admin, Templates, add `private\templates\personal-record-edo-v2.docx` (prepared in Milestone B with the command of Task 25 and this output name, from the committed recipe) to the personal record's Edo variant and `private\templates\tax-certificate.xlsx` to the tax certificate's standard variant. Both must be accepted without a validation message.
 
 - [ ] **Step 3: Enter the reference case and produce the personal record (user)**
 
@@ -9467,7 +10152,7 @@ Open each generated PDF beside its reference. For each document check and note:
 - The page count is the same.
 - Dates and numbers are written the same way. In the Excel file, click an income cell: it must be a number, not text.
 - Open the Word and Excel files in Microsoft Office: no repair prompt, and the layout matches the reference at least as well as the PDF does.
-- Differences in typeface, weight, wrapping and line thickness. Known before this run, from the template test and from a trial conversion while this plan was written: the applicant's name line can wrap onto a second line; the seal text is not bold and wraps onto two lines; table borders look lighter; page 2 of the personal record is positioned by empty paragraphs, so it moves when the number of education rows differs from the reference.
+- Differences in typeface, weight, wrapping and line thickness. Known before this run, from the template test and from a trial conversion while this plan was written: the seal text is not bold and wraps onto two lines; table borders look lighter. Settled in Milestone B, so a difference here is a defect: page 2 of the personal record always starts on a new page, and the applicant's name stays on its line unless it is very long.
 
 A wrong, missing or misplaced value is a defect: stop, fix it in the task that owns the code or the recipe, with a test, and repeat this task. A difference in appearance is recorded and goes to Task 35.
 
@@ -9570,7 +10255,7 @@ The user zooms the reference PDF and ours to the same size before judging: thin 
 
 - [ ] **Step 4: Position of the second page**
 
-The personal record's second page starts after a run of empty paragraphs, not a page break. With more or fewer education rows than the template was laid out for, the second page starts lower or higher. Record what the user saw in Task 34. A fix would be a recipe operation that replaces the empty paragraphs with one page break; that is new engine work, so write it down as a follow-up for Plan 3 unless the user asks for it now.
+Done in Milestone B by the owner's decision: the recipe puts page 2 on a new page with `start_page`. Record it as "fixed" when the PDFs of Task 34 show page 2 starting with its own heading.
 
 - [ ] **Step 5: Record the outcomes and commit**
 
@@ -9606,7 +10291,7 @@ If `docker/60-office-fonts.conf`, `documents/filling/recipe.py` or `tests/test_r
 .venv\Scripts\python -m pytest -q
 ```
 
-Expected: `428 passed`, exit code 0.
+Expected: `902 passed`, exit code 0.
 
 ```powershell
 .venv\Scripts\python manage.py check
@@ -9656,8 +10341,8 @@ Tell the user, with the command output as evidence:
 - The acceptance result for each document, from `docs/superpowers/decisions/2026-12-plan-2-acceptance.md`, and the outcome of each layout item.
 - What was not checked. Always include: the CI result until it has been seen, and that local success says nothing about a deployed environment, which does not exist yet.
 - That `private\acceptance\` still holds real data and is waiting for the user's word to be deleted.
-- Decisions that staff should confirm: the national ID format and the refusal of IDs with Burmese township letters, the honorific rule, the six-month education gap, and that out-of-date files cannot be downloaded.
-- The open question for the owner from the decisions table: names from the case record print on school forms exactly as typed there, honorific included.
+- Decisions that staff should confirm: the national ID format and the refusal of IDs with Burmese township letters, the honorific rule, the six-month education gap, that amounts take commas between groups of three only, and that out-of-date files cannot be downloaded.
+- The points still open in the table "Left open by the reviews of Milestones A and B".
 
 Only after the user says to push:
 
